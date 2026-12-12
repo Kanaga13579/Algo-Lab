@@ -254,10 +254,17 @@ def test_touch_before_any_ocl_pools_the_whole_aggressive_budget_to_conservative(
 
 @pytest.mark.parametrize("share", [0.50, 0.60, 0.80])
 def test_pool_total_equals_the_parent_budget_when_a_touch_happens(share):
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("htf_cons_touch",)] + [("ltf_ocl", c) for c in "bcdefghijklmnop"]
+    # LTF OCLs draw the HTF pool when they go live (their aggressive touch). One aggressive, then the conservative
+    # touch, then more OCLs go live: the draws add up to the HTF parent exactly, and the rest are refused.
+    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_agg_touch", "a", 1), ("htf_cons_touch",)]
+    t = 2
+    for c in "bcdefghijklmnop":
+        ev += [("ltf_ocl", c), ("ltf_agg_touch", c, t)]
+        t += 1
     out = T.plan(ev, 2.5, share)
     parent = T.tree_budgets(2.5, share).htf_slot[AGG]
-    assert sum(_ltf_fracs(out)) == pytest.approx(parent)
+    drawn = [d.context[1][2] for d in out if d.event[0] == "ltf_agg_touch" and d.refused is None]
+    assert sum(drawn) == pytest.approx(parent)
 
 
 def _random_events(rng, n):

@@ -47,29 +47,49 @@ def test_no_touch_means_no_conservative_draw_and_the_aggressive_stays_waiting():
     assert not any(x.stage == T.CONSERVATIVE for x in out)
 
 
+def _live(out, name):
+    return next(d for d in out if d.event[0] == "ltf_agg_touch" and d.event[1] == name)
+
+
 def test_htf_level_three_aggressive_then_two_conservative_ltf_ocls():
     # HTF OCL "A" drew one MTF aggressive slot (MTF_AGG); its LTF OCLs split that budget 3 aggressive + 2 conservative.
-    # Two aggressive LTF OCLs form before the touch, so one aggressive slot is unused and moves to the first conservative.
+    # LTF OCLs draw their HTF slot when they go live (their aggressive touch). Two go live aggressive before the
+    # conservative touch, so one aggressive slot is unused and moves to the first conservative OCL.
     out = T.plan([("htf_ocl", "A", "M", 1),
-                  ("ltf_ocl", "x", "A", 2), ("ltf_ocl", "y", "A", 3),
-                  ("htf_cons_touch", "A", 4),
-                  ("ltf_ocl", "z", "A", 5), ("ltf_ocl", "v", "A", 6), ("ltf_ocl", "u", "A", 7)], P, SHARE)
-    by = {d.event[1]: d for d in out if d.event[0] == "ltf_ocl"}
+                  ("ltf_ocl", "x", "A", 2), ("ltf_agg_touch", "x", 3),
+                  ("ltf_ocl", "y", "A", 4), ("ltf_agg_touch", "y", 5),
+                  ("htf_cons_touch", "A", 6),
+                  ("ltf_ocl", "z", "A", 7), ("ltf_agg_touch", "z", 8),
+                  ("ltf_ocl", "v", "A", 9), ("ltf_agg_touch", "v", 10),
+                  ("ltf_ocl", "u", "A", 11), ("ltf_agg_touch", "u", 12)], P, SHARE)
     htf_budget = MTF_AGG
     agg = htf_budget * SHARE / 3
     cons = htf_budget * (1 - SHARE) / 2
     for name in ("x", "y"):
-        assert by[name].stage == T.AGGRESSIVE and by[name].fraction == pytest.approx(agg)
-    assert by["z"].stage == T.CONSERVATIVE
-    assert by["z"].fraction == pytest.approx(cons + agg)         # first conservative: its slot + 1 unused aggressive
-    assert by["v"].fraction == pytest.approx(cons)               # second conservative: its own slot
-    assert by["u"].refused == "htf_slots_used_or_not_armed"      # a third conservative is refused
+        assert _live(out, name).context[1][0] == T.AGGRESSIVE
+        assert _live(out, name).context[1][2] == pytest.approx(agg)
+    assert _live(out, "z").context[1][0] == T.CONSERVATIVE
+    assert _live(out, "z").context[1][2] == pytest.approx(cons + agg)   # first conservative: slot + 1 unused aggressive
+    assert _live(out, "v").context[1][2] == pytest.approx(cons)         # second conservative: its own slot
+    assert _live(out, "u").refused == "htf_slots_used_or_not_armed"     # a third conservative is refused
 
 
 def test_htf_level_refuses_a_fourth_aggressive_ltf_ocl():
-    out = T.plan([("htf_ocl", "A", "M", 1), ("ltf_ocl", "x", "A", 2), ("ltf_ocl", "y", "A", 3),
-                  ("ltf_ocl", "w", "A", 4), ("ltf_ocl", "q", "A", 5)], P, SHARE)
+    out = T.plan([("htf_ocl", "A", "M", 1),
+                  ("ltf_ocl", "x", "A", 2), ("ltf_agg_touch", "x", 3),
+                  ("ltf_ocl", "y", "A", 4), ("ltf_agg_touch", "y", 5),
+                  ("ltf_ocl", "w", "A", 6), ("ltf_agg_touch", "w", 7),
+                  ("ltf_ocl", "q", "A", 8), ("ltf_agg_touch", "q", 9)], P, SHARE)
     assert out[-1].refused == "htf_slots_used_or_not_armed"
+
+
+def test_a_pattern_killed_before_its_touch_uses_no_htf_slot():
+    # Option B (owner, 2026-12-12): L1 forms and is killed; L2 forms, touches and goes live. L2 gets the first slot.
+    out = T.plan([("htf_ocl", "A", "M", 1),
+                  ("ltf_ocl", "L1", "A", 2), ("ltf_invalidated", "L1", 3),
+                  ("ltf_ocl", "L2", "A", 4), ("ltf_agg_touch", "L2", 5)], P, SHARE)
+    live = _live(out, "L2")
+    assert live.refused is None and live.context[1][1] == 1           # slot 1, not slot 2
 
 
 def test_ltf_entries_one_aggressive_then_conservative_and_unused_share_moves():
@@ -77,15 +97,9 @@ def test_ltf_entries_one_aggressive_then_conservative_and_unused_share_moves():
                   ("ltf_cons_touch", "x", 4)], P, SHARE)
     agg = next(d for d in out if d.stage == "leaf_aggressive")
     cons = next(d for d in out if d.stage == "leaf_conservative")
-    budget = next(d for d in out if d.event[0] == "ltf_ocl" and d.stage is not None).fraction
+    budget = _live(out, "x").context[1][2]                             # the HTF slot the LTF OCL drew at going live
     assert agg.fraction == pytest.approx(budget * SHARE)
     assert cons.fraction == pytest.approx(budget * (1 - SHARE))
-
-    out = T.plan([("htf_ocl", "A", "M", 1), ("ltf_ocl", "x", "A", 2),
-                  ("ltf_cons_touch", "x", 3)], P, SHARE)           # aggressive never touched
-    cons = next(d for d in out if d.stage == "leaf_conservative")
-    budget = next(d for d in out if d.event[0] == "ltf_ocl" and d.stage is not None).fraction
-    assert cons.fraction == pytest.approx(budget)                  # the whole LTF budget
 
 
 @pytest.mark.parametrize("share", [0.5, 0.6, 0.8])

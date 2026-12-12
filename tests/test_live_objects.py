@@ -25,9 +25,9 @@ def test_two_htf_ocls_live_at_once_and_each_ltf_draws_from_its_own_parent():
           ("ltf_ocl", "x", "A", 4), ("ltf_ocl", "y", "B", 5),
           ("ltf_agg_touch", "x", 6), ("ltf_agg_touch", "y", 7)]
     out = T.plan(ev, 2.5)
-    x = next(d for d in out if d.event[0] == "ltf_ocl" and d.event[1] == "x")
-    y = next(d for d in out if d.event[0] == "ltf_ocl" and d.event[1] == "y")
-    assert x.refused is None and y.refused is None           # both accepted: neither replaced the other
+    x = next(d for d in out if d.event[0] == "ltf_agg_touch" and d.event[1] == "x")
+    y = next(d for d in out if d.event[0] == "ltf_agg_touch" and d.event[1] == "y")
+    assert x.refused is None and y.refused is None           # both go live: neither replaced the other
     assert x.fraction > 0 and y.fraction > 0
 
 

@@ -118,29 +118,36 @@ def test_sell_fail_bottom_voided_by_a_red_confirm_is_not_a_candidate():
 
 def test_ocl_ordinals_follow_the_ladder_tree_numbering():
     from algolab.framework.strategies.ladder import tree as T
-    # Owner rule (2026-12-12): under one HTF OCL, 3 aggressive LTF OCLs, then 2 conservative (after the touch).
-    # a, b, c take the aggressive slots; d, e the conservative slots; f is refused.
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_ocl", "b"), ("ltf_ocl", "c"),
-          ("htf_cons_touch",), ("ltf_ocl", "d"), ("ltf_ocl", "e"), ("ltf_ocl", "f")]
+    # Owner rule (2026-12-12): under one HTF OCL, 3 aggressive LTF OCLs, then 2 conservative. An LTF OCL draws its HTF slot
+    # when it goes live (its aggressive touch). a, b, c go live aggressive; d, e go live conservative; f is refused.
+    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_agg_touch", "a", 1),
+          ("ltf_ocl", "b"), ("ltf_agg_touch", "b", 2), ("ltf_ocl", "c"), ("ltf_agg_touch", "c", 3),
+          ("htf_cons_touch",), ("ltf_ocl", "d"), ("ltf_agg_touch", "d", 5),
+          ("ltf_ocl", "e"), ("ltf_agg_touch", "e", 6), ("ltf_ocl", "f"), ("ltf_agg_touch", "f", 7)]
     plan = T.plan(ev, 2.5)
     expected = {"a": "htf_aggressive_ocl_1", "c": "htf_aggressive_ocl_3",
                 "d": "htf_conservative_ocl_1", "e": "htf_conservative_ocl_2"}
     for newest, name in expected.items():
         with F.collect() as f:
-            LF._count_ocl_ordinals(plan, newest)              # counted only on the newest bar
+            LF._count_ocl_ordinals(plan, _touch_time(ev, newest))   # counted only on the newest bar
         s = f.as_dict()["substages"]
         assert s[name] == 1 and sum(s.values()) == 1, newest
     with F.collect() as f:
-        LF._count_ocl_ordinals(plan, "f")                     # refused: nothing counted
+        LF._count_ocl_ordinals(plan, _touch_time(ev, "f"))         # refused: nothing counted
     assert sum(f.as_dict()["substages"].values()) == 0
+
+
+def _touch_time(ev, ocl):
+    return next(e[-1] for e in ev if e[0] == "ltf_agg_touch" and e[1] == ocl)
 
 
 def test_a_new_htf_ocl_restarts_the_ocl_ordinals():
     from algolab.framework.strategies.ladder import tree as T
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("htf_invalidated",), ("htf_ocl", "H2"), ("ltf_ocl", "c")]
+    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_agg_touch", "a", 1), ("htf_invalidated",),
+          ("htf_ocl", "H2"), ("ltf_ocl", "c"), ("ltf_agg_touch", "c", 2)]
     plan = T.plan(ev, 2.5)
     with F.collect() as f:
-        LF._count_ocl_ordinals(plan, "c")
+        LF._count_ocl_ordinals(plan, 2)
     assert f.as_dict()["substages"]["htf_aggressive_ocl_1"] == 1   # the second level starts at 1, not 2
 
 

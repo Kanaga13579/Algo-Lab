@@ -292,19 +292,14 @@ def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
                 accepted = entry[0].on_conservative_touch()
                 out.append(Decision(ev, "htf", None, 0.0, None if accepted else "not_waiting"))
         elif kind == "ltf_ocl":
+            # Option B (owner, 2026-12-12): forming draws nothing. The LTF OCL takes its HTF slot only when it goes
+            # live (its aggressive touch), so a pattern killed before its touch uses no slot.
             parent = ev[2] if len(ev) == 4 else cur_htf
-            entry = htf_gates.get(parent) if parent is not None else None
-            if entry is None:
+            if parent is None or parent not in htf_gates:
                 out.append(Decision(ev, "ltf", None, 0.0, "no_open_htf_ocl"))
                 continue
-            stage, budget = entry[0].on_new_ocl()
-            if stage is None:
-                out.append(Decision(ev, "ltf", None, 0.0, "htf_slots_used_or_not_armed"))
-                continue
-            htf_ctx = (stage, _slot_no(entry[0], stage), budget)
-            ltf[ev[1]] = {"budget": budget, "stage": stage, "agg": False, "cons": False, "open": True,
-                          "ctx": (entry[1], htf_ctx)}
-            out.append(Decision(ev, "htf", stage, budget, None, slot=htf_ctx[1]))
+            ltf[ev[1]] = {"parent": parent, "budget": 0.0, "agg": False, "cons": False, "open": True, "ctx": None}
+            out.append(Decision(ev, "ltf", None, 0.0, None))
         elif kind == "ltf_agg_touch":
             o = ltf.get(ev[1])
             if o is None or not o["open"]:
@@ -312,20 +307,29 @@ def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
             elif o["agg"]:
                 out.append(Decision(ev, "ltf", None, 0.0, "already_used"))
             else:
-                o["agg"] = True
-                out.append(Decision(ev, "ltf", "leaf_aggressive", o["budget"] * share, None,
-                                    context=(o["ctx"][0], o["ctx"][1], "leaf_aggressive")))
+                entry = htf_gates.get(o["parent"])
+                if entry is None:
+                    out.append(Decision(ev, "ltf", None, 0.0, "no_open_htf_ocl"))
+                    continue
+                stage, budget = entry[0].on_new_ocl()          # the HTF slot is drawn now, at going live
+                if stage is None:
+                    out.append(Decision(ev, "ltf", None, 0.0, "htf_slots_used_or_not_armed"))
+                    continue
+                htf_ctx = (stage, _slot_no(entry[0], stage), budget)
+                o.update(agg=True, budget=budget, ctx=(entry[1], htf_ctx))
+                out.append(Decision(ev, "ltf", "leaf_aggressive", budget * share, None,
+                                    context=(entry[1], htf_ctx, "leaf_aggressive"), slot=htf_ctx[1]))
         elif kind == "ltf_cons_touch":
             o = ltf.get(ev[1])
             if o is None or not o["open"]:
                 out.append(Decision(ev, "ltf", None, 0.0, "no_open_ltf_ocl"))
+            elif not o["agg"]:
+                out.append(Decision(ev, "ltf", None, 0.0, "not_live"))   # a conservative entry needs the live OCL
             elif o["cons"]:
                 out.append(Decision(ev, "ltf", None, 0.0, "already_used"))
             else:
                 o["cons"] = True
-                # an LTF OCL whose aggressive entry never filled moves that share to its conservative entry
-                leaf = o["budget"] * (1.0 - share) + (0.0 if o["agg"] else o["budget"] * share)
-                out.append(Decision(ev, "ltf", "leaf_conservative", leaf, None,
+                out.append(Decision(ev, "ltf", "leaf_conservative", o["budget"] * (1.0 - share), None,
                                     context=(o["ctx"][0], o["ctx"][1], "leaf_conservative")))
         elif kind == "ltf_invalidated":
             o = ltf.get(ev[1])

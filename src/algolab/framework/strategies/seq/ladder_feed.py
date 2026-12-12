@@ -53,26 +53,20 @@ def _count_substages(tree_events: list, newest) -> None:
 
 
 def _count_ocl_ordinals(plan: list, newest) -> None:
-    """Ordinal of each accepted LTF OCL draw within its HTF OCL, as the ladder numbers them: the HTF level has
-    HTF_AGGRESSIVE_COUNT aggressive OCL slot(s), then HTF_CONSERVATIVE_COUNT conservative slot(s). A new htf_ocl starts
-    a fresh level. Counted only for draws on the newest closed LTF bar (audit 2026-12-12: names are htf_*)."""
-    agg = cons = 0
+    """Ordinal of each LTF OCL that goes live within its HTF OCL, as the ladder numbers them: the HTF level has
+    HTF_AGGRESSIVE_COUNT aggressive slots, then HTF_CONSERVATIVE_COUNT conservative slots. The slot is drawn when the
+    LTF OCL goes live (its aggressive touch), so it is read from that touch's context. Counted only on the newest bar."""
     for d in plan:
-        if d.event[0] == "htf_ocl":
-            agg = cons = 0
+        if d.event[0] != "ltf_agg_touch" or d.refused is not None or d.event[-1] != newest:
             continue
-        if d.event[0] != "ltf_ocl" or d.refused is not None or d.fraction <= 0:
+        htf = d.context[1] if len(d.context) > 1 else None
+        if not htf:
             continue
-        if d.stage == T.AGGRESSIVE:
-            agg += 1
-            name = f"htf_aggressive_ocl_{agg}" if agg <= T.HTF_AGGRESSIVE_COUNT else None
-        elif d.stage == T.CONSERVATIVE:
-            cons += 1
-            name = f"htf_conservative_ocl_{cons}" if cons <= T.HTF_CONSERVATIVE_COUNT else None
-        else:
-            continue
-        if name is not None and d.event[-1] == newest:
-            F.hit(name)
+        stage, slot, _ = htf
+        if stage == T.AGGRESSIVE and slot <= T.HTF_AGGRESSIVE_COUNT:
+            F.hit(f"htf_aggressive_ocl_{slot}")
+        elif stage == T.CONSERVATIVE and slot <= T.HTF_CONSERVATIVE_COUNT:
+            F.hit(f"htf_conservative_ocl_{slot}")
 
 
 def _mtf_tier(d) -> Optional[str]:
@@ -182,15 +176,17 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
 
 
 def _count_plan_slots(plan, newest) -> None:
-    """Audit 2026-12-12: every OCL the planner refused on the newest bar is counted with its reason, and every
-    conservative and aggressive slot is counted by its number (the funnel used to name only slots 1 and 2).
+    """Audit 2026-12-12: every OCL refused on the newest bar is counted with its reason, and every slot is counted
+    by its number. An LTF OCL's HTF slot is drawn when it goes live, so it is counted at its aggressive touch.
     Each event is counted once, keyed by its id."""
     for d in plan:
         if d.event[-1] != newest:
             continue
-        ocl_id = d.event[1] if len(d.event) > 2 else d.event[-1]
-        if d.refused is not None and d.event[0] in ("htf_ocl", "ltf_ocl"):
+        ocl_id = d.event[1]
+        if d.refused is not None and d.event[0] in ("htf_ocl", "ltf_ocl", "ltf_agg_touch"):
             F.unique_hit(f"refused_{d.event[0]}:{d.refused}", ocl_id)
-        if d.refused is None and d.stage is not None and d.slot is not None and d.event[0] in ("htf_ocl", "ltf_ocl"):
+        if d.refused is None and d.event[0] == "ltf_agg_touch" and len(d.context) > 1 and d.context[1]:
+            stage, slot, _ = d.context[1]
+            F.unique_hit(f"htf_{stage}_slot_{slot}", ocl_id)
+        elif d.refused is None and d.stage is not None and d.slot is not None and d.event[0] == "htf_ocl":
             F.unique_hit(f"{d.level}_{d.stage}_slot_{d.slot}", ocl_id)
-
