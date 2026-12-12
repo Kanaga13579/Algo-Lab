@@ -47,3 +47,10 @@ Validate each mode separately. A result for one does not cover the other.
 
 - `strategies/ladder/`: risk budget tree (`tree.py`, ported from Algo-Pro risk_tree.py) and the per-MTF-cycle order book (`book.py`: order cap, HTF-stop loss ceiling, carry). Plan 6.5. Wired: the seq_* strategies emit ladder children when `ladder` is set by the runner (see `docs/decisions/2026-12-05_ladder_wiring.md`).
 - `strategies/ladder/group.py` (plan 6.6): one position group per MTF cycle, shared HTF stop, breakeven and trail on the group average, fail-closed exit rule check. Wired into `bot.py` through `group_factory`, `groups` and `manage_group()`. Groups persist across cycles in `live/groups.py` (`framework_groups.json`). Sizing from the ladder book is wired; personal account only (prop rules, plan 6.7, refuse ladder orders).
+
+## LTF loop state (audit 2026-12-12)
+- The LTF OCL loop is kept per setup (`_LtfRun` in `seq/cycle.py`) and advanced one bar at a time. Each bar is processed
+  once. Candidates keep a bar count (`born`, `delay`), not frame indices, so the state survives a sliding window.
+- Results cover the time since the setup started, not only the last `count` bars. A restart clears the kept state.
+- Funnel: `gates` and `substages` count distinct events; `per_bar` keeps the old per-bar counts.
+

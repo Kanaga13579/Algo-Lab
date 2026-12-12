@@ -14,6 +14,7 @@ Output: CycleEvents with the tree events (for tree.plan) in time order, and the 
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
@@ -174,67 +175,134 @@ def mtf_cons_touch_time(kind: str, mtf: pd.DataFrame, touch_time, mtf_inval_time
     return None
 
 
-def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time, tree: list):
-    """LTF OCL loop after after_time. Returns (status, end_time, paused, events). Tree events are appended to tree."""
-    _, lh, ll, lc = _arrays(ltf)
-    n_l = len(ltf) - 1
-    events: List[Tuple] = []
-    cur = None
-    pending: list = []
-    prev_low = None
-    status = "waiting"
-    end_time = None
-    for k in range(n_l + 1):
-        t = ltf.index[k]
-        if t <= after_time:
-            continue
-        if mtf_inval_time is not None and t >= mtf_inval_time:
-            status = "mtf_invalidated"
-            break
-        if htf_inval_time is not None and t >= htf_inval_time:
-            status = "htf_invalidated"
-            end_time = htf_inval_time
-            break
+class _LtfRun:
+    """One LTF OCL loop, kept between cycles (audit 2026-12-12, item B). The loop's own clock is `seq`, the number of
+    bars it has processed, not an index into the current frame. So the state stays valid when the window slides, and
+    a bar is processed once. A candidate records `born` (its seq) and `delay` (bars until it may touch), which is
+    the same rule the full loop applied with indices.
+    Without a kept run (first call, after a restart, or when the window no longer holds the last bar processed) the
+    loop starts from the frame, as the old full loop did."""
+
+    def __init__(self, after_time, htf_low: float, htf_inval_time, mtf_inval_time) -> None:
+        self.after_time = after_time
+        self.htf_low = htf_low
+        self.htf_inval_time = htf_inval_time
+        self.mtf_inval_time = mtf_inval_time
+        self.last_t = None            # time of the last bar processed
+        self.seq = 0                  # bars processed so far
+        self.cur = None
+        self.pending: list = []
+        self.prev_low = None
+        self.status = "waiting"
+        self.end_time = None
+        self.done = False
+        self.events: List[Tuple] = []
+        self.tree: List[Tuple] = []
+
+    def advance(self, ltf: pd.DataFrame, start: int) -> None:
+        """Processes the bars of ltf from position `start` to the newest. Bars before the key time are skipped."""
+        _, lh, ll, lc = _arrays(ltf)
+        n_l = len(ltf) - 1
+        for k in range(start, n_l + 1):
+            t = ltf.index[k]
+            if t <= self.after_time or self.done:
+                continue
+            if self.mtf_inval_time is not None and t >= self.mtf_inval_time:
+                self.status, self.done = "mtf_invalidated", True
+                break
+            if self.htf_inval_time is not None and t >= self.htf_inval_time:
+                self.status, self.end_time, self.done = "htf_invalidated", self.htf_inval_time, True
+                break
+            self.seq += 1
+            self._step(ltf, k, n_l, t, lh, ll, lc)
+        self.last_t = ltf.index[n_l]
+
+    def _step(self, ltf, k, n_l, t, lh, ll, lc) -> None:
+        seq = self.seq
         if k == n_l:
             F.hit("ltf_window_checked")           # the loop reached the newest bar without an invalidation
-        if cur is not None and k > cur["end"]:
+            F.unique_hit("ltf_window_checked", self.after_time)
+        cur = self.cur
+        if cur is not None and seq > cur["born"]:
             if lc[k] < cur["low"]:
-                prev_low = cur["low"]
-                events.append(("invalidated", cur["id"], cur["low"], t))
-                tree.append(("ltf_invalidated", cur["id"], t))
-                cur = None
+                self.prev_low = cur["low"]
+                self.events.append(("invalidated", cur["id"], cur["low"], t))
+                self.tree.append(("ltf_invalidated", cur["id"], t))
+                self.cur = None                   # falls through: this bar may form a new pattern
             else:
                 if cur["agg_touched"] and not cur["cons_touched"] and ll[k] <= cur["cons"] <= lh[k]:
-                    events.append(("conservative", cur["id"], cur["cons"], t))
-                    tree.append(("ltf_cons_touch", cur["id"], t))
+                    self.events.append(("conservative", cur["id"], cur["cons"], t))
+                    self.tree.append(("ltf_cons_touch", cur["id"], t))
                     cur["cons_touched"] = True
-                continue
-        if cur is None:
-            pending = [p for p in pending if not (k > p["end"] and lc[k] < p["low"])]
-            chosen = next((p for p in pending
-                           if k > p["end"] and k >= p["touch_from"] and ll[k] <= p["agg"] <= lh[k]), None)
+                return
+        if self.cur is None:
+            dropped = [p for p in self.pending if seq > p["born"] and lc[k] < p["low"]]
+            for p in dropped:                                    # audit 2026-12-12: a pending pattern killed before touch
+                F.unique_hit("ltf_pending_invalidated", p["id"])
+            self.pending = [p for p in self.pending if not (seq > p["born"] and lc[k] < p["low"])]
+            chosen = next((p for p in self.pending
+                           if seq > p["born"] and seq - p["born"] >= p["delay"] and ll[k] <= p["agg"] <= lh[k]),
+                          None)
             if chosen is not None:
-                cur = chosen
-                cur["agg_touched"] = True
-                pending = []
-                events.append(("aggressive", cur["id"], cur["agg"], t))
-                tree.append(("ltf_agg_touch", cur["id"], t))
-                continue
+                self.cur = chosen
+                chosen["agg_touched"] = True
+                self.pending = []
+                self.events.append(("aggressive", chosen["id"], chosen["agg"], t))
+                self.tree.append(("ltf_agg_touch", chosen["id"], t))
+                return
             found = P.ltf_patterns(ltf, k)
-            formed = [o for o in found if prev_low is None or o["key_level"] < prev_low]
+            formed = [o for o in found if self.prev_low is None or o["key_level"] < self.prev_low]
             if k == n_l and len(formed) < len(found):
                 F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the cooldown below prev_low
+                F.unique_hit("ltf_duplicate_or_cooldown_blocked", f"{t}|{len(found) - len(formed)}")
             for o in formed:
                 s = o["start"]
-                cand = {"id": f"{ltf.index[k]}|{o['break']}", "end": k, "agg": o["key_level"],
+                cand = {"id": f"{ltf.index[k]}|{o['break']}", "born": seq,
+                        "delay": max(1, int(o["touch_from"]) - k), "agg": o["key_level"],
                         "cons": o["conservative"], "low": float(min(ll[s: s + o["pattern_len"]])),
-                        "touch_from": o["touch_from"], "agg_touched": False, "cons_touched": False}
-                pending.append(cand)
-                tree.append(("ltf_ocl", cand["id"], t))
+                        "agg_touched": False, "cons_touched": False}
+                self.pending.append(cand)
+                self.tree.append(("ltf_ocl", cand["id"], t))
             if formed:
-                prev_low = None
-    paused = prev_low is not None and status == "waiting"
-    return status, end_time, paused, events
+                self.prev_low = None
+
+
+# Kept runs, most recent last. The key is the setup's own inputs (its HTF key time and low, and the two invalidation
+# times), so two strategies that share an HTF OCL share one run. A symbol is not in the key: setups on different
+# symbols differ in price, so their keys do not collide in practice.
+_LTF_RUNS: "OrderedDict[tuple, _LtfRun]" = OrderedDict()
+_LTF_SLOTS = 64
+
+
+def clear_ltf_runs() -> None:
+    _LTF_RUNS.clear()
+
+
+def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time) -> _LtfRun:
+    key = (after_time, htf_low, htf_inval_time, mtf_inval_time)
+    run = _LTF_RUNS.get(key)
+    if run is not None and run.last_t is not None and ltf.index[-1] >= run.last_t:
+        pos = int(ltf.index.get_indexer([run.last_t])[0])
+        if pos >= 0:                               # the frame still holds the last bar processed: go on from there
+            _LTF_RUNS.move_to_end(key)
+            run.advance(ltf, pos + 1)
+            return run
+    run = _LtfRun(after_time, htf_low, htf_inval_time, mtf_inval_time)
+    run.advance(ltf, 0)
+    _LTF_RUNS[key] = run
+    _LTF_RUNS.move_to_end(key)
+    while len(_LTF_RUNS) > _LTF_SLOTS:
+        _LTF_RUNS.popitem(last=False)
+    return run
+
+
+def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time, tree: list):
+    """LTF OCL loop after after_time. Returns (status, end_time, paused, events). Tree events are appended to tree.
+    Kept between calls (see _LtfRun): each bar is processed once."""
+    run = _ltf_run(ltf, after_time, htf_low, htf_inval_time, mtf_inval_time)
+    tree.extend(run.tree)
+    paused = run.prev_low is not None and run.status == "waiting"
+    return run.status, run.end_time, paused, list(run.events)
 
 
 # ---- A12 step 2: scans that read one frame only -------------------------------------------------------------
@@ -248,6 +316,7 @@ _SNAPS: list = []          # [(arrays, results)], most recent first
 
 def clear_scan_memo() -> None:
     _SNAPS.clear()
+    clear_ltf_runs()
 
 
 def _results_for(df: pd.DataFrame) -> dict:
@@ -308,6 +377,7 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         sweep = first_sweep_after(htf, touch_time)
         if F.active() and htf_swing_seen(htf, touch_time):
             F.hit("htf_swing_found")
+            F.unique_hit("htf_swing_found", touch_time)
         if sweep is None:
             return None
         start = htf.index[sweep[1]]
