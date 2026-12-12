@@ -86,7 +86,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                   loss_ceiling: float = 0.005, per_order_cap: float = 0.004, buffer_room: Optional[float] = None,
                   atr_by_time: Optional[Dict[object, float]] = None, atr_mult: float = 1.0,
                   buffer_pct: float = 0.05, target_rr: Optional[float] = None,
-                  trail_enabled: bool = True) -> List[Order]:
+                  trail_enabled: bool = True, catch_up_bars: int = 1,
+                  catch_up_max_atr: float = 0.5) -> List[Order]:
     """Orders placed on the newest closed LTF bar by the ladder. Empty list = nothing to place (fail closed).
 
     Each order carries its MTF entry tier. An aggressive order needs a fixed RR target (target_rr); a conservative
@@ -105,6 +106,13 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
     plan = T.plan(ev.tree_events, allocation_pct, aggressive_share)
     decisions = {(d.event[0], d.event[1], d.event[-1]): d for d in plan}
     newest = ltf.index[-1]
+    # Audit 2026-12-12: orders are offered on the newest closed bar and on up to catch_up_bars-1 earlier bars, so a
+    # cycle that runs late (or a transient refusal) does not lose the setup. An older touch is offered only while the
+    # newest close is still within catch_up_max_atr ATR above its level (a BUY); otherwise the move has already gone.
+    span = max(1, min(int(catch_up_bars), len(ltf)))
+    earliest = ltf.index[-span]
+    last_close = float(ltf["close"].iloc[-1])
+    newest_atr = atr_by_time.get(newest) if atr_by_time is not None else None
     book = LadderBook(equity=float(equity), htf_low=ev.cycles[0].htf_low, loss_ceiling=loss_ceiling,
                       per_order_cap=per_order_cap)
     fresh: List[Order] = []
@@ -146,6 +154,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
             book.record_fill(order, order.lots)     # full fill assumed for the replay
             if t == newest:
                 fresh.append(order)
+            elif t >= earliest and newest_atr is not None and last_close <= float(price) + catch_up_max_atr * newest_atr:
+                fresh.append(order)                 # catch-up: still within reach of its level (fail closed otherwise)
     if F.active():
         _count_substages(ev.tree_events, newest)
         _count_ocl_ordinals(plan, newest)
