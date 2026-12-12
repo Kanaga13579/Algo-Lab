@@ -45,3 +45,20 @@ Written before the code changes, as CLAUDE.md asks. Status is updated as each st
 - [x] Fix 5 (test drift; replay pin re-set with cause)
 - [x] Full test run: 2131 passed, 4 skipped (baseline was 2118 passed, 3 failed)
 - [ ] Commit, push, zip
+
+## Round 2 (requested): window parity, expectancy, catch-up and release
+
+- [x] Window parity: `window_bars` (framework.json, 300). Live and replay both build strategies in `build_bot`,
+  so both read the same window. Correction to an earlier claim: the replay also reads only `count` bars per
+  candle request (SimBroker.candles), so live and replay already matched; 6000 is the simulated history length.
+- [x] Expectancy in R: `journal.expectancy_stats` (mean R, 95 % lower bound, win rate, profit factor). The entry
+  gate has a new mode `expectancy` (lower bound of R must reach `min_expectancy_r`). The win-rate mode remains.
+  Each cycle result reports the expectancy.
+- [x] Setup release (item 4): a refusal for a transient reason (spread, slots, margin, prop, session, entry gate)
+  releases the setup keys, so a later cycle may offer it again. Errors, dry runs and final refusals stay marked.
+- [x] Catch-up (item 5): ladder orders are offered on the newest closed bar and on `catch_up_bars - 1` earlier
+  bars, while the newest close is within `catch_up_max_atr` ATR of the level. A ladder order's key is its own
+  identity (OCL and price), not the bar, so it is not traded twice.
+- [x] Validation fingerprint covers `window_bars` and `entry_gate` (both change trades).
+- Tests: 2140 passed, 4 skipped (full suite, replay test run separately: passed unchanged).
+- Not done: the dry-run speed (per-cycle full rebuild, per-call config reads, fresh MT5 session each cycle).
