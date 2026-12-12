@@ -36,6 +36,8 @@ class Cycle:
     htf_low: Optional[float]
     htf_key_time: object
     events: List[Tuple] = field(default_factory=list)   # (event, ocl_id, price, time)
+    mtf_id: Optional[str] = None     # the MTF setup this HTF OCL belongs to (audit 2026-12-12)
+    htf_id: Optional[str] = None     # this HTF OCL's id in the planner
 
 
 @dataclass
@@ -48,14 +50,9 @@ def _ocl_start(end: int, ocl: dict) -> int:
     return end - _C1_OFFSET[ocl["break"]]
 
 
-def _mtf_touch_raw(kind: str, mtf: pd.DataFrame):
-    """(touch_time, mtf_inval_time or None, pattern_low) for the newest touched MTF setup, else None."""
-    if len(mtf) < 3:
-        return None
-    setup = Q.newest_setup(mtf, kind)
-    if setup is None:
-        return None
-    end, level = setup
+def _setup_record(mtf: pd.DataFrame, kind: str, end: int, level: float):
+    """Touch and invalidation of one MTF setup: (touch_time, inval_time or None, pattern_low), or None when the setup
+    is voided or was never touched."""
     pattern_low = setup_low(mtf, kind, end)
     if pattern_low is None:
         return None
@@ -70,6 +67,30 @@ def _mtf_touch_raw(kind: str, mtf: pd.DataFrame):
         return None
     inval = next((k for k in range(touch + 1, n_m + 1) if mc[k] < pattern_low), None)
     return mtf.index[touch], (mtf.index[inval] if inval is not None else None), pattern_low
+
+
+def _mtf_touch_raw(kind: str, mtf: pd.DataFrame):
+    """(touch_time, mtf_inval_time or None, pattern_low) for the newest touched MTF setup, else None."""
+    if len(mtf) < 3:
+        return None
+    for end, level in Q.all_setups(mtf, kind):
+        rec = _setup_record(mtf, kind, end, level)
+        if rec is not None:
+            return rec
+    return None
+
+
+def _mtf_touches_raw(kind: str, mtf: pd.DataFrame) -> list:
+    """Every touched MTF setup in the frame, newest first: (touch_time, inval_time or None, pattern_low, end, level).
+    Each stays live from its touch until its own invalidation (audit 2026-12-12)."""
+    if len(mtf) < 3:
+        return []
+    out = []
+    for end, level in Q.all_setups(mtf, kind):
+        rec = _setup_record(mtf, kind, end, level)
+        if rec is not None:
+            out.append((rec[0], rec[1], rec[2], end, level))
+    return out
 
 
 def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
@@ -139,6 +160,41 @@ def htf_low_of(htf: pd.DataFrame, m: int, ocl: dict) -> float:
     return float(min(hl[_ocl_start(m, ocl): m + 1]))
 
 
+def htf_cycles(htf: pd.DataFrame, start_time) -> list:
+    """Every HTF OCL that forms at or after start_time and whose key is touched after it forms (audit 2026-12-12).
+    Each stays live until its own close below its low. A new OCL must form below the low of the latest HTF OCL that
+    was invalidated before it formed (the floor). Nothing is lost while another OCL is still live.
+    Returns dicts with: m, ocl, hp (touch index), key_time, low, inval (or None), cons_t (or None)."""
+    _, hh, hl, _ = _arrays(htf)
+    first = max(3, int(htf.index.searchsorted(start_time, side="left")))
+    out: list = []
+    invalidated: list = []                              # (inval_time, low) of the OCLs accepted so far
+    for m in range(first, len(htf)):
+        o = P.ocl_rrg(htf, m)
+        if o is None:
+            continue
+        t_m = htf.index[m]
+        floor = None
+        latest = None
+        for inv_t, lo in invalidated:
+            if inv_t is not None and inv_t <= t_m and (latest is None or inv_t > latest):
+                latest, floor = inv_t, lo
+        key = o["key_level"]
+        if floor is not None and not (key < floor):
+            continue
+        hit = np.flatnonzero((hl[m + 1:] <= key) & (key <= hh[m + 1:]))
+        if not hit.size:
+            continue                                    # formed, key not touched yet: a later OCL may still be touched
+        hp = m + 1 + int(hit[0])
+        low = htf_low_of(htf, m, o)
+        inval = htf_invalid_time(htf, hp, low)
+        cons_t = htf_cons_touch_time(htf, hp, o, inval)
+        out.append({"m": m, "ocl": o, "hp": hp, "key_time": htf.index[hp], "low": low,
+                    "inval": inval, "cons_t": cons_t})
+        invalidated.append((inval, low))
+    return out
+
+
 def htf_invalid_time(htf: pd.DataFrame, after_index: int, htf_low: float):
     hc = htf["close"].to_numpy(dtype=float)
     for p in range(after_index + 1, len(htf)):
@@ -159,11 +215,12 @@ def htf_cons_touch_time(htf: pd.DataFrame, hp: int, ocl: dict, inval_time):
     return None
 
 
-def mtf_cons_touch_time(kind: str, mtf: pd.DataFrame, touch_time, mtf_inval_time):
-    setup = Q.newest_setup(mtf, kind)
-    if setup is None:
-        return None
-    end, _ = setup
+def mtf_cons_touch_time(kind: str, mtf: pd.DataFrame, touch_time, mtf_inval_time, end=None):
+    if end is None:                                   # the newest setup, as before
+        setup = Q.newest_setup(mtf, kind)
+        if setup is None:
+            return None
+        end, _ = setup
     cons = Q.mtf_conservative(mtf, kind, end)
     if cons is None:
         return None
@@ -271,8 +328,8 @@ class _LtfRun:
                     "agg_touched": False, "cons_touched": False}
             self.pending.append(cand)
             self.tree.append(("ltf_ocl", cand["id"], t))
-        if formed:
-            self.prev_low = None
+        # The floor (prev_low, the low of the last invalidated OCL) is kept until the next invalidation, the same
+        # rule as an HTF OCL (audit 2026-12-12, item 6): a new LTF OCL must form below it.
 
 
 # Kept runs, most recent last. The key is the setup's own inputs (its HTF key time and low, and the two invalidation
@@ -342,11 +399,20 @@ def _results_for(df: pd.DataFrame) -> dict:
 
 
 def mtf_touch(kind: str, mtf: pd.DataFrame):
-    """Memoised _mtf_touch_raw, keyed by the MTF bars and the setup kind."""
+    """Memoised _mtf_touch_raw, keyed by the MTF bars and the setup kind (the newest touched setup)."""
     res = _results_for(mtf)
     key = ("touch", kind)
     if key not in res:
         res[key] = _mtf_touch_raw(kind, mtf)
+    return res[key]
+
+
+def mtf_touches(kind: str, mtf: pd.DataFrame) -> list:
+    """Memoised _mtf_touches_raw: every touched MTF setup, newest first."""
+    res = _results_for(mtf)
+    key = ("touches", kind)
+    if key not in res:
+        res[key] = _mtf_touches_raw(kind, mtf)
     return res[key]
 
 
@@ -370,54 +436,67 @@ def htf_stage(htf: pd.DataFrame, start_time, floor: Optional[float]):
     return None if got is None else (got[0], dict(got[1]), got[2])
 
 
+def _cut(events: list, inval) -> list:
+    """Events strictly before a setup's invalidation (None = never invalidated)."""
+    return [e for e in events if inval is None or e[-1] < inval]
+
+
 def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> Optional[CycleEvents]:
-    """All HTF cycles of the current MTF setup, and the timed tree events. None when no MTF setup was touched
-    or no sweep has happened yet (nothing to trade)."""
+    """Every live MTF setup, its live HTF OCLs and their LTF OCLs, as cycles and timed tree events (audit 2026-12-12).
+    An MTF setup is live from its touch until its invalidation. An HTF OCL is live from its key touch until its own
+    invalidation. An LTF OCL that forms in two HTF cycles belongs to the older one (the other cycle drops it).
+    None when nothing is live (nothing to trade)."""
     if len(mtf) < 3 or len(htf) < 4 or len(ltf) < 4:
         return None
-    got = mtf_touch(kind, mtf)
-    if got is None:
+    setups = mtf_touches(kind, mtf)
+    setup_tree: List[Tuple] = []
+    per_cycle: list = []                               # (Cycle, its LTF tree events with the HTF id, MTF inval)
+    for touch_time, mtf_inval, _, end, level in setups:
+        mtf_id = f"mtf|{touch_time}"
+        if kind in NO_SWEEP_KINDS:
+            start = touch_time
+        else:
+            sweep = first_sweep_after(htf, touch_time)
+            if F.active() and htf_swing_seen(htf, touch_time):
+                F.hit("htf_swing_found")
+                F.unique_hit("htf_swing_found", touch_time)
+            if sweep is None:
+                continue
+            start = htf.index[sweep[1]]
+        seg: List[Tuple] = []
+        cons = mtf_cons_touch_time(kind, mtf, touch_time, mtf_inval, end=end)
+        if cons is not None:
+            seg.append(("mtf_cons_touch", mtf_id, cons))
+        for c in htf_cycles(htf, start):
+            key_time = c["key_time"]
+            htf_id = f"{mtf_id}|{key_time}"
+            seg.append(("htf_ocl", htf_id, mtf_id, key_time))
+            if c["cons_t"] is not None:
+                seg.append(("htf_cons_touch", htf_id, c["cons_t"]))
+            ltf_tree: list = []
+            status, _, _, events = ltf_loop(ltf, key_time, c["low"], c["inval"], mtf_inval, ltf_tree)
+            if c["inval"] is not None:
+                seg.append(("htf_invalidated", htf_id, c["inval"]))
+            cyc = Cycle(status=status, htf_low=c["low"], htf_key_time=key_time, events=list(events),
+                        mtf_id=mtf_id, htf_id=htf_id)
+            ltf_evs = [(e[0], e[1], htf_id, e[2]) if e[0] == "ltf_ocl" else e for e in ltf_tree]
+            per_cycle.append((cyc, ltf_evs, mtf_inval))
+        setup_tree.extend(_cut(seg, mtf_inval))
+    if not per_cycle:
         return None
-    touch_time, mtf_inval_time, _ = got
-    if kind in NO_SWEEP_KINDS:
-        start = touch_time
-    else:
-        sweep = first_sweep_after(htf, touch_time)
-        if F.active() and htf_swing_seen(htf, touch_time):
-            F.hit("htf_swing_found")
-            F.unique_hit("htf_swing_found", touch_time)
-        if sweep is None:
-            return None
-        start = htf.index[sweep[1]]
+    per_cycle.sort(key=lambda x: (x[0].htf_key_time, x[0].mtf_id))
+    claimed: set = set()
     cycles: List[Cycle] = []
-    tree_events: List[Tuple] = []
-    mtf_cons_t = mtf_cons_touch_time(kind, mtf, touch_time, mtf_inval_time)
-    if mtf_cons_t is not None:
-        tree_events.append(("mtf_cons_touch", mtf_cons_t))
-    floor = None
-    while True:
-        h = htf_stage(htf, start, floor)
-        if h is None:
-            break
-        m, ocl, hp = h
-        low = htf_low_of(htf, m, ocl)
-        key_time = htf.index[hp]
-        inval_time = htf_invalid_time(htf, hp, low)
-        tree_events.append(("htf_ocl", str(key_time), key_time))
-        cons_t = htf_cons_touch_time(htf, hp, ocl, inval_time)
-        if cons_t is not None:
-            tree_events.append(("htf_cons_touch", cons_t))
-        ltf_tree: list = []
-        status, _, _, events = ltf_loop(ltf, key_time, low, inval_time, mtf_inval_time, ltf_tree)
-        tree_events.extend(ltf_tree)
-        cycles.append(Cycle(status=status, htf_low=low, htf_key_time=key_time, events=events))
-        if status != "htf_invalidated":
-            break
-        tree_events.append(("htf_invalidated", inval_time))
-        floor = low
-        start = inval_time
-    if not cycles:
-        return None
-    timed = [e for e in tree_events if mtf_inval_time is None or e[-1] < mtf_inval_time]
+    ltf_all: List[Tuple] = []
+    for cyc, ltf_evs, mtf_inval in per_cycle:
+        own = {e[1] for e in ltf_evs if e[0] == "ltf_ocl"}
+        dup = own & claimed
+        if dup:
+            ltf_evs = [e for e in ltf_evs if e[1] not in dup]
+            cyc.events = [e for e in cyc.events if e[1] not in dup]
+        claimed |= own - dup
+        cycles.append(cyc)
+        ltf_all.extend(_cut(ltf_evs, mtf_inval))
+    timed = setup_tree + ltf_all
     timed.sort(key=lambda e: (e[-1], 0 if e[0] in HIGHER_LEVEL_EVENTS else 1))
     return CycleEvents(cycles=cycles, tree_events=timed)

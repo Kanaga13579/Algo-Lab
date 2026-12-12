@@ -218,46 +218,81 @@ def _slot_no(gate: "SlotGate", stage: str) -> int:
 def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRESSIVE_SHARE) -> list:
     """Budget for every event. Stateless: the same events always give the same decisions.
 
-    An LTF OCL's budget is fixed when it forms (its draw from the HTF pool). Its aggressive touch uses share of it and
+    Audit 2026-12-12: several MTF setups and several HTF OCLs can be live at once. Each MTF setup has its own budget
+    gate, and each HTF OCL has its own gate (its pool, drawn from its MTF setup's gate). An event carries its id:
+      ("mtf_cons_touch", mtf_id, t)            ("htf_ocl", htf_id, mtf_id, t)     ("htf_cons_touch", htf_id, t)
+      ("htf_invalidated", htf_id, t)            ("ltf_ocl", ltf_id, htf_id, t)
+    The ltf_* events of an LTF OCL still follow the LTF id. Events without ids (the older shape: one MTF, one HTF
+    live) attach to the single current MTF setup and the latest HTF OCL, as before.
+    An LTF OCL's budget is fixed when it forms (its draw from its HTF pool). Its aggressive touch uses share of it and
     its conservative touch uses (1 - share) of it. Each touch is used at most once, and only while its OCL is open."""
+    events = list(events)
     t = tree_budgets(allocation_pct, aggressive_share)
     share = t.aggressive_share
-    mtf = SlotGate(parent=t.allocation, aggressive_share=share)
-    htf = None                 # SlotGate of the current HTF OCL (its LTF pool; parent = its drawn budget)
-    mtf_ctx = None             # (stage, slot, budget) the current HTF OCL drew from the MTF pool
+    # The allocation is shared by the MTF setups in this evaluation, so the total granted never exceeds it
+    # (the invariant tested in test_seq_cycle.py). Each setup gets an equal part: stateless, so the same events
+    # always give the same split.
+    mtf_keys = set()
+    for ev in events:
+        if ev[0] == "mtf_cons_touch" and len(ev) == 3:
+            mtf_keys.add(ev[1])
+        elif ev[0] == "htf_ocl" and len(ev) == 4:
+            mtf_keys.add(ev[2])
+    setup_parent = t.allocation / max(1, len(mtf_keys))
+    mtf_gates: dict = {}       # MTF setup id (None for the legacy single MTF) -> SlotGate
+    htf_gates: dict = {}       # HTF OCL id -> [SlotGate of its LTF pool, (stage, slot, budget) drawn from its MTF]
+    cur_htf = None             # id of the latest HTF OCL (what an event without an id refers to)
     ltf = {}                   # open LTF OCLs: id -> {"budget", "stage", "agg", "cons", "open", "ctx"}
     out = []
+
+    def mtf_gate(key) -> SlotGate:
+        if key not in mtf_gates:
+            parent = t.allocation if key is None else setup_parent
+            mtf_gates[key] = SlotGate(parent=parent, aggressive_share=share)
+        return mtf_gates[key]
+
     for ev in events:
         kind = ev[0]
         if kind == "mtf_cons_touch":
-            accepted = mtf.on_conservative_touch()
+            key = ev[1] if len(ev) == 3 else None
+            accepted = mtf_gate(key).on_conservative_touch()
             out.append(Decision(ev, "mtf", None, 0.0, None if accepted else "not_waiting"))
         elif kind == "htf_ocl":
-            stage, budget = mtf.on_new_ocl()
+            hid = ev[1]
+            parent = ev[2] if len(ev) == 4 else None
+            gate = mtf_gate(parent)
+            stage, budget = gate.on_new_ocl()
             if stage is None:
+                htf_gates.pop(hid, None)
+                if cur_htf == hid:
+                    cur_htf = None
                 out.append(Decision(ev, "mtf", None, 0.0, "mtf_slots_used_or_not_armed"))
-                htf, mtf_ctx = None, None
                 continue
-            htf = SlotGate(parent=budget, aggressive_share=share)
-            mtf_ctx = (stage, _slot_no(mtf, stage), budget)
+            mtf_ctx = (stage, _slot_no(gate, stage), budget)
+            htf_gates[hid] = [SlotGate(parent=budget, aggressive_share=share), mtf_ctx]
+            cur_htf = hid
             out.append(Decision(ev, "mtf", stage, budget, None, slot=mtf_ctx[1]))
         elif kind == "htf_cons_touch":
-            if htf is None:
+            key = ev[1] if len(ev) == 3 else cur_htf
+            entry = htf_gates.get(key) if key is not None else None
+            if entry is None:
                 out.append(Decision(ev, "htf", None, 0.0, "no_open_htf_ocl"))
             else:
-                accepted = htf.on_conservative_touch()
+                accepted = entry[0].on_conservative_touch()
                 out.append(Decision(ev, "htf", None, 0.0, None if accepted else "not_waiting"))
         elif kind == "ltf_ocl":
-            if htf is None:
+            parent = ev[2] if len(ev) == 4 else cur_htf
+            entry = htf_gates.get(parent) if parent is not None else None
+            if entry is None:
                 out.append(Decision(ev, "ltf", None, 0.0, "no_open_htf_ocl"))
                 continue
-            stage, budget = htf.on_new_ocl()
+            stage, budget = entry[0].on_new_ocl()
             if stage is None:
                 out.append(Decision(ev, "ltf", None, 0.0, "htf_slots_used_or_not_armed"))
                 continue
-            htf_ctx = (stage, _slot_no(htf, stage), budget)
+            htf_ctx = (stage, _slot_no(entry[0], stage), budget)
             ltf[ev[1]] = {"budget": budget, "stage": stage, "agg": False, "cons": False, "open": True,
-                          "ctx": (mtf_ctx, htf_ctx)}
+                          "ctx": (entry[1], htf_ctx)}
             out.append(Decision(ev, "htf", stage, budget, None, slot=htf_ctx[1]))
         elif kind == "ltf_agg_touch":
             o = ltf.get(ev[1])
@@ -285,7 +320,10 @@ def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
                 o["open"] = False
             out.append(Decision(ev, "ltf", None, 0.0, None))
         elif kind == "htf_invalidated":
-            htf = None                                   # its unused pool is forfeited; nothing carries over
+            key = ev[1] if len(ev) == 3 else cur_htf          # its unused pool is forfeited; nothing carries over
+            htf_gates.pop(key, None)
+            if cur_htf == key:
+                cur_htf = None
             out.append(Decision(ev, "htf", None, 0.0, None))
         else:
             raise ValueError(f"unknown event {kind!r}")

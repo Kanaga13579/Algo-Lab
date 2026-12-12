@@ -52,31 +52,39 @@ def setup_touch_from(mtf: pd.DataFrame, kind: str, end: int) -> Optional[int]:
     return tf
 
 
-def newest_setup(mtf: pd.DataFrame, kind: str) -> Optional[tuple]:
-    """Newest completed MTF setup as (end_index, level). The pattern needs a later bar, so the search
-    starts one bar before the newest."""
+def all_setups(mtf: pd.DataFrame, kind: str):
+    """Every completed MTF setup in the frame as (end_index, level), newest first (audit 2026-12-12: MTF setups
+    stay live until they invalidate, so every one is needed, not only the newest)."""
     mo, _, _, mc = _arrays(mtf)
     n_m = len(mtf) - 1
     if kind in ("egpattern_open", "egpattern_body"):
-        j = next((i for i in range(n_m - 1, 0, -1) if P.is_red_green_engulf(mtf, i)), None)
-        if j is None:
-            return None
-        if kind == "egpattern_open":
-            return j, float(mo[j - 1])
-        return j, float(max(max(mo[j - 1], mc[j - 1]), max(mo[j], mc[j])))
+        for j in range(n_m - 1, 0, -1):
+            if not P.is_red_green_engulf(mtf, j):
+                continue
+            if kind == "egpattern_open":
+                yield j, float(mo[j - 1])
+            else:
+                yield j, float(max(max(mo[j - 1], mc[j - 1]), max(mo[j], mc[j])))
+        return
     if kind == "ocl_key":
         for m in range(n_m - 1, 1, -1):
             ocl = P.ocl_rrg(mtf, m)
             if ocl is not None:
-                return m, float(ocl["key_level"])
-        return None
+                yield m, float(ocl["key_level"])
+        return
     if kind in ("ocl_top", "ocl_bottom"):
         for m in range(n_m - 1, 1, -1):
             fail = P.ocl_fail_top(mtf, m) if kind == "ocl_top" else P.ocl_fail_bottom_level(mtf, m)
             if fail is not None:
-                return m, float(fail["level"])
-        return None
+                yield m, float(fail["level"])
+        return
     raise ValueError(f"unknown setup kind {kind!r}")
+
+
+def newest_setup(mtf: pd.DataFrame, kind: str) -> Optional[tuple]:
+    """Newest completed MTF setup as (end_index, level). The pattern needs a later bar, so the search
+    starts one bar before the newest."""
+    return next(all_setups(mtf, kind), None)
 
 
 def mtf_conservative(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
