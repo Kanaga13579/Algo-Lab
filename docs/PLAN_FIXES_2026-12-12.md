@@ -171,3 +171,18 @@ Tests: 2875 passed, 4 skipped. Replaced the pool-era tests (test_ladder case1-3,
 `tests/test_budget_split.py`. Concurrency tests now assert one live OCL at a time.
 Not verified: the replay pin still passes, but the synthetic sample places no orders, so it does not exercise the
 budget split. Validate on real data.
+
+## Round 7 (owner confirmation of the structure)
+
+The owner's structure, checked against the code:
+- MTF key level: 3 aggressive HTF OCLs. MTF conservative level: 2 HTF OCLs. (Code: matches, MTF 3+2.)
+- HTF key level: 3 aggressive LTF OCLs. HTF conservative level: 2 LTF OCLs. (Code had 1+1. Fixed to 3+2.)
+- LTF aggressive level: the aggressive share of the LTF budget. LTF conservative level: the remaining share. (Code: matches.)
+- HTF and LTF each live until invalidated. An OCL formed while one is live is not valid for it, so it does not
+  invalidate it and is not used. After an invalidation, a new OCL is used only if it is valid (formed below the
+  invalidated low). (Code: matches. Covered by test_concurrent_objects and test_live_objects.)
+
+Open point for the owner: an LTF OCL draws its HTF budget slot when it forms. If it is killed before its touch, that
+slot is used up and not returned. A rule that returns it would change the budget design. Not changed here.
+
+Tests: 2876 passed, 4 skipped.
