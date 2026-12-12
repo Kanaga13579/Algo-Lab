@@ -50,12 +50,16 @@ def test_all_five_are_registered_under_their_type_names():
         assert registry.load(name).name == name
 
 
-def test_all_five_are_disabled_in_the_framework_config():
+# The owner enabled seq_engulfing (trial 9, GBPUSD) in 8ae01f0. The other four stay off until the owner decides.
+OWNER_ENABLED_SEQ = {"seq_engulfing"}
+
+
+def test_only_the_owner_approved_seq_entry_is_enabled_in_the_framework_config():
     fw = json.loads((ROOT / "config" / "framework.json").read_text())
     by_type = {e["type"]: e for e in fw["strategies"]}
     for name in CASES:
         assert name in by_type, f"{name} missing from framework.json"
-        assert by_type[name]["enabled"] is False
+        assert by_type[name]["enabled"] is (name in OWNER_ENABLED_SEQ), name
         assert by_type[name]["params"]["htf"] and by_type[name]["params"]["mtf"] and by_type[name]["params"]["ltf"]
 
 

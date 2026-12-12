@@ -168,11 +168,14 @@ def test_ltf_candidates_include_the_engulf_with_open_of_the_red_candle_as_key():
 
 
 def test_pending_fail_candidate_cannot_touch_until_its_confirm_candle():
-    rows = [C1, C2, C3_BREAK]                                      # no confirm candle yet
-    cands = P.ltf_patterns(frame(rows), 2)
-    fail = [c for c in cands if "level" in c]                      # the sell-fail top candidate
-    assert len(fail) == 1
-    assert fail[0]["touch_from"] == len(rows) + 1                  # beyond the data: cannot touch yet
+    # No confirm candle yet. Both sell-fail candidates (top, and bottom since 8dd0684) are pending: each must wait.
+    rows = [C1, C2, C3_BREAK]
+    df = frame(rows)
+    top = P.ocl_fail_top(df, 2)
+    assert top is not None
+    fails = [c for c in P.ltf_patterns(df, 2) if "level" in c]     # every sell-fail candidate on the bar
+    assert any(c["level"] == top["level"] for c in fails)          # the sell-fail top candidate is there
+    assert all(c["touch_from"] == len(rows) + 1 for c in fails)    # beyond the data: none can touch yet
 
 
 def test_fail_bottom_level_is_lowest_body_bottom_from_c1_to_the_breakout():

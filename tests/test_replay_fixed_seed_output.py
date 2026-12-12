@@ -8,7 +8,12 @@ from algolab.backtest.validate import SEQ_TYPES
 from algolab.framework.e2e import run_e2e
 from algolab.profile import ROOT
 
-PINNED_DIGEST = "f0f29c162a0c36bc62c2411923b31ebb5e1d27531e214f120c2148cc7a21acc8"
+# Re-pinned 2026-12-12. Earlier changes that moved the output, each intended:
+#   8ae01f0 (Dec 9): owner enabled seq_engulfing trial 9 and set its params (config).
+#   e0abdd2 (Dec 10) and abde3b2 (Dec 11): Hilega-Milega gate on the seq_* entries (owner filter).
+#   2026-12-12: fail-type setups (egpattern_body, ocl_top, ocl_bottom) no longer place BUY orders. The one
+#   trade this seed used to take came from seq_engulfing_fail (a fail type) and was a wrong-side BUY.
+PINNED_DIGEST = "a5bb76b55a6d0808c319cc6ec53e36fa5c2cde8936f8c8d51cb406a7addc1551"
 
 
 def test_fixed_seed_replay_output_is_unchanged():
