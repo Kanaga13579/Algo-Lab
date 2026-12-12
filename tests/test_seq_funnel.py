@@ -28,7 +28,7 @@ def test_collect_counts_and_nests():
             F.hit("bars_evaluated")
             F.block("no_ltf_trigger")
         F.block("no_equity")
-    assert outer.as_dict() == {"gates": {**{g: 0 for g in F.GATES}, "bars_evaluated": 2},
+    assert outer.as_dict() == {"distinct": {}, "gates": {**{g: 0 for g in F.GATES}, "bars_evaluated": 2},
                                "substages": {s: 0 for s in F.SUBSTAGES},
                                "blocks": {"no_equity": 1}}
     assert inner.as_dict()["gates"]["bars_evaluated"] == 1
