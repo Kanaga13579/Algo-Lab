@@ -87,6 +87,13 @@ def test_the_tree_plans_every_touch_with_a_decision(seed, kind, r):
 
 @pytest.mark.parametrize("seed,kind,r", FOUND)
 def test_the_tree_never_budgets_more_than_the_allocation(seed, kind, r):
+    """The real limits: the MTF draws together, and the LTF leaves (the orders) together, stay within the allocation.
+    The old check summed every level. A level's budget is drawn from the level above it, so that counted the same
+    money two or three times; it only passed while the fixtures were small (audit 2026-12-12)."""
     decisions = T.plan(r.tree_events, 2.5)
-    granted = sum(d.fraction for d in decisions if d.refused is None)
-    assert granted <= 0.025 + 1e-9
+    granted_mtf = sum(d.fraction for d in decisions if d.refused is None and d.level == "mtf"
+                      and d.stage in ("aggressive", "conservative"))
+    granted_leaves = sum(d.fraction for d in decisions if d.refused is None
+                         and d.stage in ("leaf_aggressive", "leaf_conservative"))
+    assert granted_mtf <= 0.025 + 1e-9
+    assert granted_leaves <= 0.025 + 1e-9
