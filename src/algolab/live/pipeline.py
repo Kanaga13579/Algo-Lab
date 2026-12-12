@@ -19,6 +19,7 @@ import sys
 import time
 
 from algolab.backtest.validate import validation_gate
+from algolab.live import adapter as adapter_mod
 from algolab.live.adapter import AccountState, AdapterError, Mt5Adapter
 from algolab.framework.schedule import check_interval
 from algolab.live import groups as groupstore
@@ -76,13 +77,21 @@ async def framework_cycle() -> dict:
     ops = ops_config()
     symbols = load_symbols(ops)
     report = {"ts": now_utc().isoformat(), "dry_run": p["dry_run"]}
+    adapter_mod.reset_call_stats()
+    timing: dict = {}
+    t0 = time.perf_counter()
     async with Mt5Adapter() as ad:
+        timing["connect_ms"] = _ms_since(t0)
+        t0 = time.perf_counter()
         problems, warnings = await ad.self_test()
         for w in warnings:
             log.warning(w)
         if problems:
             raise AdapterError("MT5 contract failed: " + "; ".join(problems))
+        timing["self_test_ms"] = _ms_since(t0)
+        t0 = time.perf_counter()
         acct = await ad.account()
+        timing["account_ms"] = _ms_since(t0)
         ok, reason = guard(acct, ops)
         if not automation.is_enabled():            # Stop: no new entries, management still runs (audit D2)
             ok, reason = False, "automation is off: no new entries (open positions are still managed)"
@@ -90,10 +99,17 @@ async def framework_cycle() -> dict:
                       net_deposits=acct.net_deposits)
         if not ok:
             log.warning("new entries blocked: %s (open positions are still managed)", reason)
+        t0 = time.perf_counter()
         fw = await run_framework(ad, p, symbols, acct.equity, allow_entries=ok, entry_block_reason=reason)
+        timing["framework_ms"] = _ms_since(t0)
         if fw is not None:
             report["framework"] = fw
+    t0 = time.perf_counter()
     write_json("framework_last_cycle.json", report)
+    timing["state_write_ms"] = _ms_since(t0)
+    # audit 2026-12-12: where the cycle time goes. broker calls by name, count and total milliseconds
+    report["timing_ms"] = timing
+    report["mt5"] = adapter_mod.call_stats()
     if report.get("equity") is not None:
         try:
             append_equity(report["equity"])
@@ -103,6 +119,10 @@ async def framework_cycle() -> dict:
 
 
 CYCLE_CHECK_SECONDS = 5   # how often the pause checks the kill switch and automation flag
+def _ms_since(t0: float) -> float:
+    return round((time.perf_counter() - t0) * 1000.0, 1)
+
+
 DEFAULT_PAUSE_SECONDS = 300      # used only when config/framework.json cannot be read
 
 
@@ -164,6 +184,15 @@ def _pause(seconds: float, sleep=time.sleep) -> None:
 def run_loop(pause_seconds: float, sleep=time.sleep) -> int:
     """Runs cycles back to back while _keep_going(). A failed cycle ends the loop (it is alerted) unless a
     position may be open: then it waits and tries again, so management is not left switched off."""
+    adapter_mod.KEEP_SESSION = True          # one terminal connection for the whole loop (audit 2026-12-12)
+    try:
+        return _run_loop(pause_seconds, sleep)
+    finally:
+        adapter_mod.KEEP_SESSION = False
+        adapter_mod.close_session()
+
+
+def _run_loop(pause_seconds: float, sleep) -> int:
     while _keep_going():
         if run_once() != 0:
             if positions_may_be_open():

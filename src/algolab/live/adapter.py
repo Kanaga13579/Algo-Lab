@@ -23,6 +23,7 @@ import importlib.metadata as md
 import json
 import os
 import time
+from time import perf_counter as _perf_counter   # bound here: tests may replace the time module
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import ModuleType
@@ -105,6 +106,50 @@ def _limits() -> dict:
             "mt5_call_timeout_s": float(cfg["mt5_call_timeout_s"])}
 
 
+# --- dry-run speed (audit 2026-12-12) -------------------------------------------------------------------------
+# Broker calls per cycle and their time, for the cycle report. Reset by the cycle at its start.
+_CALLS: dict = {}
+_MS: dict = {}
+# The loop keeps one terminal connection open between cycles (KEEP_SESSION). The symbols selected and the broker
+# offset are kept for the session too, so a cycle does not repeat them. Any error closes the session.
+KEEP_SESSION = False
+_SESSION: dict = {"open": False, "mt5": None}
+_SELECTED: set = set()
+_OFFSET_MEMO: dict = {"value": None, "source": "", "at": 0.0}
+OFFSET_MEMO_S = 3600.0
+
+
+def reset_call_stats() -> None:
+    _CALLS.clear()
+    _MS.clear()
+
+
+def call_stats() -> dict:
+    return {"calls": dict(sorted(_CALLS.items())),
+            "ms": {k: round(v, 1) for k, v in sorted(_MS.items())}}
+
+
+def _record(name: str, started: float) -> None:
+    _CALLS[name] = _CALLS.get(name, 0) + 1
+    _MS[name] = _MS.get(name, 0.0) + (_perf_counter() - started) * 1000.0
+
+
+def close_session() -> None:
+    """Closes the kept terminal connection, if one is open (the loop calls this when it stops)."""
+    mt5 = _SESSION.get("mt5")
+    if _SESSION["open"] and mt5 is not None:
+        try:
+            mt5.shutdown()
+        finally:
+            _forget_session()
+
+
+def _forget_session() -> None:
+    _SESSION["open"] = False
+    _SELECTED.clear()
+    _OFFSET_MEMO.update(value=None, source="", at=0.0)
+
+
 OFFSET_STEP_S = 900   # the broker offset is rounded to this step; absorbs local clock skew of up to 7.5 minutes
 
 
@@ -146,6 +191,8 @@ class Mt5Adapter:
         except ImportError as e:
             raise AdapterError("MetaTrader5 package not installed (Windows only): "
                                "pip install MetaTrader5") from e
+        if _SESSION["open"]:                      # the loop's connection is still up: nothing to initialise
+            return self
         kwargs = {}
         if os.getenv("MT5_PATH"):
             kwargs["path"] = os.getenv("MT5_PATH")
@@ -157,34 +204,47 @@ class Mt5Adapter:
         if not ok:
             raise AdapterError(f"MT5 initialize failed: {self.mt5.last_error()}. "
                                "Open the MT5 terminal and check the login in .env.")
+        _SESSION.update(open=True, mt5=self.mt5)
         return self
 
     async def __aexit__(self, *exc):
-        if self.mt5 is not None:
+        if self.mt5 is None:
+            return
+        if KEEP_SESSION and exc[0] is None and _SESSION["open"]:
+            return                                # the loop keeps the connection for the next cycle
+        try:
             await self._run(self.mt5.shutdown)
+        finally:
+            _forget_session()
 
     @staticmethod
     async def _run(fn, *args, **kwargs):
         """Runs one blocking MT5 call off the event loop, with a timeout (audit C2). On timeout the call is
         abandoned, not cancelled: the thread may still finish, so the caller must treat the result as unknown."""
         timeout = _limits()["mt5_call_timeout_s"]
+        name = getattr(fn, "__name__", str(fn))
+        started = _perf_counter()
         try:
             return await asyncio.wait_for(asyncio.to_thread(fn, *args, **kwargs), timeout)
         except asyncio.TimeoutError as e:
-            name = getattr(fn, "__name__", str(fn))
             raise AdapterError(f"MT5 call {name} timed out after {timeout:g} s: failing closed") from e
+        finally:
+            _record(name, started)
 
     def _sync(self, fn, *args, **kwargs):
         """One synchronous MT5 call with the same timeout as _run (audit C2). The call runs on a worker thread and
         is abandoned on timeout, not cancelled. For an order the result is unknown: check positions and orders."""
         timeout = _limits()["mt5_call_timeout_s"]
+        name = getattr(fn, "__name__", str(fn))
+        started = _perf_counter()
         future = _SYNC_POOL.submit(fn, *args, **kwargs)
         try:
             return future.result(timeout=timeout)
         except concurrent.futures.TimeoutError as e:
-            name = getattr(fn, "__name__", str(fn))
             raise AdapterError(f"MT5 call {name} timed out after {timeout:g} s: failing closed; an order may still "
                                "have been sent, so check positions and orders") from e
+        finally:
+            _record(name, started)
 
     def _err(self, what: str) -> AdapterError:
         return AdapterError(f"{what} failed: {self.mt5.last_error()}")
@@ -230,8 +290,10 @@ class Mt5Adapter:
         A tick with no server time fails closed: the bars cannot be placed in UTC."""
         if tf_name not in TIMEFRAMES:
             raise AdapterError(f"unknown timeframe {tf_name}")
-        if not await self._run(self.mt5.symbol_select, symbol, True):
-            raise self._err(f"symbol_select({symbol})")
+        if symbol not in _SELECTED:               # selected once per session, not on every cycle
+            if not await self._run(self.mt5.symbol_select, symbol, True):
+                raise self._err(f"symbol_select({symbol})")
+            _SELECTED.add(symbol)
         offset = await self.ensure_server_offset()
         tick = await self._run(self.mt5.symbol_info_tick, symbol)
         server_time = float(_field(tick, "time", default=0) or 0) if tick is not None else 0.0
@@ -262,6 +324,11 @@ class Mt5Adapter:
         value fits the live feed. A single tick cannot prove its own age, so the configured value is the check."""
         if self._server_offset is not None:
             return self._server_offset
+        if (_SESSION["open"] and _OFFSET_MEMO["value"] is not None
+                and time.time() - _OFFSET_MEMO["at"] < OFFSET_MEMO_S):
+            self._server_offset = int(_OFFSET_MEMO["value"])     # measured earlier in this session
+            self._offset_source = _OFFSET_MEMO["source"] + " (session)"
+            return self._server_offset
         if self.mt5 is None:
             raise AdapterError("MT5 not initialised: no server time")
         info = await self._run(self.mt5.terminal_info)
@@ -280,6 +347,7 @@ class Mt5Adapter:
             self._server_offset = expected
             why = "no reference tick" if candidate is None else f"reference implies {candidate / 3600:+.2f} h"
             self._offset_source = f"configured server_utc_offset_hours ({why})"
+        _OFFSET_MEMO.update(value=self._server_offset, source=self._offset_source, at=time.time())
         return self._server_offset
 
     def server_now(self) -> float:
