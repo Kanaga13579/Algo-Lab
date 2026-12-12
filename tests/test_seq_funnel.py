@@ -28,8 +28,9 @@ def test_collect_counts_and_nests():
             F.hit("bars_evaluated")
             F.block("no_ltf_trigger")
         F.block("no_equity")
-    assert outer.as_dict() == {"distinct": {}, "gates": {**{g: 0 for g in F.GATES}, "bars_evaluated": 2},
+    assert outer.as_dict() == {"gates": {**{g: 0 for g in F.GATES}, "bars_evaluated": 2},
                                "substages": {s: 0 for s in F.SUBSTAGES},
+                               "per_bar": {**{n: 0 for n in (*F.GATES, *F.SUBSTAGES)}, "bars_evaluated": 2},
                                "blocks": {"no_equity": 1}}
     assert inner.as_dict()["gates"]["bars_evaluated"] == 1
     assert inner.as_dict()["blocks"] == {"no_ltf_trigger": 1}
@@ -184,3 +185,14 @@ def test_zero_equity_is_blocked_after_the_htf_sweep():
         assert d["blocks"] == {"no_equity": 1}
     else:
         assert d["blocks"] == {"no_htf_sweep": 1}
+
+
+def test_gates_count_events_once_and_per_bar_is_kept_separately():
+    with F.collect() as f:
+        for _ in range(5):                       # the same setup, seen on five bars
+            F.hit("mtf_setup_ok")
+            F.unique_hit("mtf_setup_ok", "2026-01-07 10:00")
+        F.unique_hit("mtf_setup_ok", "2026-01-07 11:00")   # a second, distinct setup
+    d = f.as_dict()
+    assert d["gates"]["mtf_setup_ok"] == 2                 # events
+    assert d["per_bar"]["mtf_setup_ok"] == 5               # the old per-bar count, kept for comparison

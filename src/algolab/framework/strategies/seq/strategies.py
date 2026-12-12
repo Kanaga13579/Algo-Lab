@@ -95,14 +95,16 @@ class SeqStrategy(MultiTimeframeStrategy):
             F.block("no_mtf_setup")
             return []
         F.hit("mtf_setup_ok")
-        F.unique_hit("mtf_setup_ok", got[0])          # distinct MTF setups: keyed by their touch time
+        F.unique_hit("mtf_setup_ok", got[0])          # one event per MTF setup: keyed by its touch time
         cons_t = mtf_cons_touch_time(self.kind, mtf, got[0], got[1]) if F.active() else None
         if cons_t is not None and cons_t <= ltf.index[-1]:
             F.hit("mtf_conservative_touch")           # the MTF conservative level touched (before HTF/HM gates)
+            F.unique_hit("mtf_conservative_touch", got[0])
         if not self.hm_confirms("BUY", mtf):          # Hilega-Milega gate (MTF only): no ladder orders without it
             F.block("hm_not_confirmed")
             return []
         F.hit("mtf_hm_ok")
+        F.unique_hit("mtf_hm_ok", got[0])
         touch_time = got[0]
         atr_by_time = self._atr_map(ltf)
         orders = newest_orders(self.kind, mtf, htf, ltf, equity=lc.equity, spec=lc.spec,
@@ -113,6 +115,8 @@ class SeqStrategy(MultiTimeframeStrategy):
                                target_rr=lc.target_rr, trail_enabled=lc.trail_enabled,
                                catch_up_bars=self.catch_up_bars, catch_up_max_atr=self.catch_up_max_atr)
         F.hit("orders_emitted", len(orders))
+        for o in orders:
+            F.unique_hit("orders_emitted", f"{o.ocl_id}|{o.price}")
         return [{"side": "BUY", "entry": o.price, "lots": o.lots,
                  "sl": broker_stop(o.price, o.htf_low, self.sizing_stop_buffer_pct), "tp": 0.0,
                  "htf_low": o.htf_low, "sizing_stop": o.stop, "atr": atr_by_time.get(ltf.index[-1]),

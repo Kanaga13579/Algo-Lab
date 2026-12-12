@@ -23,6 +23,7 @@ GATES = ("bars_evaluated", "mtf_setup_ok", "mtf_hm_ok", "htf_sweep_ok", "ltf_tri
 #   Exits: how each group closed (aggressive target, conservative trail in profit, HTF stop-out).
 SUBSTAGES = ("htf_swing_found", "mtf_conservative_touch", "mtf_conservative_touch_htf_ocl", "ltf_window_checked",
              "ltf_pattern_found", "ltf_duplicate_or_cooldown_blocked", "ltf_aggressive_trigger", "ltf_level_touched",
+             "ltf_pending_invalidated",
              "mtf_aggressive_ocl_1", "mtf_aggressive_ocl_2", "mtf_aggressive_ocl_3",
              "mtf_conservative_ocl_1", "mtf_conservative_ocl_2",
              "aggressive_target_hit", "conservative_trailed_target_hit", "stopout_htf_ocl")
@@ -36,11 +37,20 @@ class Funnel:
         self.blocks: Counter = Counter()
         self.unique: dict = {}            # gate -> set of distinct event keys (audit 2026-12-12: per-bar vs per-event)
 
+    def _events(self, name: str) -> int:
+        """Events for a gate: distinct event keys where the gate records them (audit 2026-12-12: count per event),
+        else the per-bar count (for gates that are already one event, such as bars_evaluated)."""
+        if name in self.unique:
+            return len(self.unique[name])
+        return int(self.gates.get(name, 0))
+
     def as_dict(self) -> dict:
-        """Plain ints, so the result can be saved as JSON. Every gate and sub-stage is present, zero when never reached."""
-        return {"gates": {g: int(self.gates.get(g, 0)) for g in GATES},
-                "substages": {s: int(self.gates.get(s, 0)) for s in SUBSTAGES},
-                "distinct": {g: len(v) for g, v in sorted(self.unique.items())},
+        """Plain ints, so the result can be saved as JSON. `gates` and `substages` count EVENTS (each event once).
+        `per_bar` keeps the old per-bar counts, which repeat one setup on every bar it stays true. Every name is
+        present, zero when never reached."""
+        return {"gates": {g: self._events(g) for g in GATES},
+                "substages": {s: self._events(s) for s in SUBSTAGES},
+                "per_bar": {n: int(self.gates.get(n, 0)) for n in (*GATES, *SUBSTAGES)},
                 "blocks": dict(sorted(self.blocks.items()))}
 
 

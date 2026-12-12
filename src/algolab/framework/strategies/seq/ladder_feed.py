@@ -47,6 +47,9 @@ def _count_substages(tree_events: list, newest) -> None:
                 F.unique_hit("ltf_level_touched", e[1])
     if cons_touched:
         F.hit("mtf_conservative_touch_htf_ocl")       # reached here, so the HTF sweep is confirmed too
+        for e in tree_events:
+            if e[0] == "htf_ocl":
+                F.unique_hit("mtf_conservative_touch_htf_ocl", e[1])
 
 
 def _count_ocl_ordinals(plan: list, newest) -> None:
@@ -134,6 +137,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
             # Counters look only at the newest bar; the book still sees every touch, as before.
             on_newest = t == newest
             trigger = trigger or on_newest
+            if on_newest:
+                F.unique_hit("ltf_trigger_ok", ocl_id)      # one event per LTF touch on the newest bar
             d = decisions.get((TOUCH_EVENT[name], ocl_id, t))
             if d is None or d.refused is not None or d.fraction <= 0:
                 if on_newest:
@@ -170,4 +175,6 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
         F.block("no_ltf_trigger")
     if fresh:
         F.hit("risk_rr_ok")
+        for o in fresh:
+            F.unique_hit("risk_rr_ok", f"{o.ocl_id}|{o.price}")
     return fresh
