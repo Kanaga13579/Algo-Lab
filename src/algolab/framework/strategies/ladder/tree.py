@@ -116,6 +116,7 @@ class SlotGate:
     touched: bool = False
     aggressive_drawn: float = 0.0
     conservative_drawn: float = 0.0
+    last_refusal: Optional[str] = None          # why the last on_new_ocl was refused (audit 2026-12-12)
 
     def __post_init__(self) -> None:
         self.aggressive_share = validate_share(self.aggressive_share)
@@ -145,16 +146,22 @@ class SlotGate:
         return True
 
     def on_new_ocl(self) -> Tuple[Optional[str], float]:
-        """A new OCL forms. Returns (stage it takes, budget it draws), or (None, 0.0) when refused."""
+        """A new OCL forms. Returns (stage it takes, budget it draws), or (None, 0.0) when refused.
+        The reason is kept in last_refusal. Conservative draws are limited by the pool, not by a count: after a touch,
+        unused aggressive budget passes down, so the pool can give more than CONSERVATIVE_COUNT slots (owner design,
+        tests/test_ladder.py). The funnel names every conservative slot by its number."""
+        self.last_refusal = None
         if not self.touched:
             if self.aggressive_used < AGGRESSIVE_COUNT:
                 self.aggressive_used += 1
                 draw = self.aggressive_slot
                 self.aggressive_drawn += draw
                 return AGGRESSIVE, draw
+            self.last_refusal = "aggressive_slots_full_waiting"
             return None, 0.0                          # waiting for a conservative touch
         left = self.pool_left
         if left <= EPS:
+            self.last_refusal = "pool_empty"
             return None, 0.0                          # pool empty
         draw = min(self.conservative_slot, left)      # the last draw takes the remainder
         self.conservative_used += 1

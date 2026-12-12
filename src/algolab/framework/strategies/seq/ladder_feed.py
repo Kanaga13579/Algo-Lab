@@ -142,7 +142,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
             d = decisions.get((TOUCH_EVENT[name], ocl_id, t))
             if d is None or d.refused is not None or d.fraction <= 0:
                 if on_newest:
-                    F.block("no_plan" if d is None else "plan_refused" if d.refused is not None else "no_fraction")
+                    F.block("no_plan" if d is None else f"plan:{d.refused}" if d.refused is not None else "no_fraction")
                 continue
             tier = _mtf_tier(d)
             if tier is None:
@@ -168,6 +168,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                 fresh.append(order)                 # catch-up: still within reach of its level (fail closed otherwise)
     if F.active():
         _count_substages(ev.tree_events, newest)
+        _count_plan_slots(plan, newest)
         _count_ocl_ordinals(plan, newest)
     if trigger:
         F.hit("ltf_trigger_ok")
@@ -178,3 +179,18 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
         for o in fresh:
             F.unique_hit("risk_rr_ok", f"{o.ocl_id}|{o.price}")
     return fresh
+
+
+def _count_plan_slots(plan, newest) -> None:
+    """Audit 2026-12-12: every OCL the planner refused on the newest bar is counted with its reason, and every
+    conservative and aggressive slot is counted by its number (the funnel used to name only slots 1 and 2).
+    Each event is counted once, keyed by its id."""
+    for d in plan:
+        if d.event[-1] != newest:
+            continue
+        ocl_id = d.event[1] if len(d.event) > 2 else d.event[-1]
+        if d.refused is not None and d.event[0] in ("htf_ocl", "ltf_ocl"):
+            F.unique_hit(f"refused_{d.event[0]}:{d.refused}", ocl_id)
+        if d.refused is None and d.stage is not None and d.slot is not None and d.event[0] in ("htf_ocl", "ltf_ocl"):
+            F.unique_hit(f"{d.level}_{d.stage}_slot_{d.slot}", ocl_id)
+
