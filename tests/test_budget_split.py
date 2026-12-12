@@ -1,0 +1,92 @@
+"""Owner rule (2026-12-12), budget split:
+- MTF level: 3 aggressive OCLs, then 2 conservative OCLs. Aggressive slots not filled at the conservative touch move to
+  the FIRST conservative OCL. Every conservative OCL has the same conservative slot.
+- HTF level (an LTF OCL's budget): 1 aggressive OCL, then the conservative level (1 slot).
+- LTF entries: 1 aggressive entry, then the conservative entry. An aggressive share not used moves to the conservative.
+- The aggressive / conservative ratio is an input (validated, owner bounds 50-80 %) and applies at every level.
+- The parts add up to the parent exactly."""
+import pytest
+
+from algolab.framework.strategies.ladder import tree as T
+
+P = 2.5
+SHARE = 0.60
+MTF_AGG = P / 100 * SHARE / 3          # 0.5 % of equity
+MTF_CONS = P / 100 * (1 - SHARE) / 2   # 0.5 % of equity
+
+
+def _mtf(events, share=SHARE):
+    return [d for d in T.plan(events, P, share) if d.level == "mtf" and d.refused is None]
+
+
+def test_three_aggressive_ocls_then_two_conservative_at_the_mtf_level():
+    fracs = [d.fraction for d in T.plan(
+        [("htf_ocl", "A", "M", 1), ("htf_ocl", "B", "M", 2), ("htf_ocl", "C", "M", 3),
+         ("mtf_cons_touch", "M", 4), ("htf_ocl", "D", "M", 5), ("htf_ocl", "E", "M", 6),
+         ("htf_ocl", "F", "M", 7)], P, SHARE) if d.level == "mtf" and d.event[0] == "htf_ocl"]
+    assert fracs[:3] == [pytest.approx(MTF_AGG)] * 3        # the three aggressive OCLs
+    assert fracs[3] == pytest.approx(MTF_CONS)               # first conservative: no unused aggressive
+    assert fracs[4] == pytest.approx(MTF_CONS)               # second conservative: same slot
+    assert fracs[5] is None or fracs[5] == 0.0               # a third conservative is refused
+
+
+def test_unused_aggressive_slots_move_to_the_first_conservative_ocl():
+    out = T.plan([("htf_ocl", "A", "M", 1), ("mtf_cons_touch", "M", 2),
+                  ("htf_ocl", "B", "M", 3), ("htf_ocl", "C", "M", 4)], P, SHARE)
+    b = next(d for d in out if d.event[1] == "B")
+    c = next(d for d in out if d.event[1] == "C")
+    assert b.fraction == pytest.approx(MTF_CONS + 2 * MTF_AGG)     # 2 aggressive slots never filled
+    assert c.fraction == pytest.approx(MTF_CONS)                   # the second conservative: its own slot only
+
+
+def test_no_touch_means_no_conservative_draw_and_the_aggressive_stays_waiting():
+    out = T.plan([("htf_ocl", "A", "M", 1), ("htf_ocl", "B", "M", 2), ("htf_ocl", "C", "M", 3),
+                  ("htf_ocl", "D", "M", 4)], P, SHARE)
+    d = next(x for x in out if x.event[1] == "D")
+    assert d.refused == "mtf_slots_used_or_not_armed"
+    assert not any(x.stage == T.CONSERVATIVE for x in out)
+
+
+def test_htf_level_one_aggressive_then_the_conservative_takes_the_rest():
+    out = T.plan([("htf_ocl", "A", "M", 1), ("ltf_ocl", "x", "A", 2), ("ltf_ocl", "y", "A", 3),
+                  ("htf_cons_touch", "A", 4), ("ltf_ocl", "z", "A", 5)], P, SHARE)
+    x = next(d for d in out if d.event[1] == "x")
+    y = next(d for d in out if d.event[1] == "y")
+    z = next(d for d in out if d.event[1] == "z")
+    assert x.stage == T.AGGRESSIVE and x.refused is None
+    assert y.refused == "htf_slots_used_or_not_armed"          # only 1 aggressive at the HTF level
+    assert z.stage == T.CONSERVATIVE and z.refused is None
+    htf_budget = MTF_AGG                                       # HTF OCL "A" drew one MTF aggressive slot
+    assert x.fraction == pytest.approx(htf_budget * SHARE)
+    assert z.fraction == pytest.approx(htf_budget * (1 - SHARE))   # its aggressive slot was filled: nothing unused
+
+
+def test_ltf_entries_one_aggressive_then_conservative_and_unused_share_moves():
+    out = T.plan([("htf_ocl", "A", "M", 1), ("ltf_ocl", "x", "A", 2), ("ltf_agg_touch", "x", 3),
+                  ("ltf_cons_touch", "x", 4)], P, SHARE)
+    agg = next(d for d in out if d.stage == "leaf_aggressive")
+    cons = next(d for d in out if d.stage == "leaf_conservative")
+    budget = next(d for d in out if d.event[0] == "ltf_ocl" and d.stage is not None).fraction
+    assert agg.fraction == pytest.approx(budget * SHARE)
+    assert cons.fraction == pytest.approx(budget * (1 - SHARE))
+
+    out = T.plan([("htf_ocl", "A", "M", 1), ("ltf_ocl", "x", "A", 2),
+                  ("ltf_cons_touch", "x", 3)], P, SHARE)           # aggressive never touched
+    cons = next(d for d in out if d.stage == "leaf_conservative")
+    budget = next(d for d in out if d.event[0] == "ltf_ocl" and d.stage is not None).fraction
+    assert cons.fraction == pytest.approx(budget)                  # the whole LTF budget
+
+
+@pytest.mark.parametrize("share", [0.5, 0.6, 0.8])
+def test_the_ratio_is_an_input_and_the_parts_add_up_to_the_parent(share):
+    out = _mtf([("htf_ocl", "A", "M", 1), ("htf_ocl", "B", "M", 2), ("htf_ocl", "C", "M", 3),
+                ("mtf_cons_touch", "M", 4), ("htf_ocl", "D", "M", 5), ("htf_ocl", "E", "M", 6)], share)
+    total = sum(d.fraction for d in out)
+    assert total == pytest.approx(P / 100)                          # all parts, nothing created
+
+
+def test_ratio_outside_the_owner_bounds_is_refused_not_clamped():
+    with pytest.raises(ValueError):
+        T.tree_budgets(P, 0.95)
+    with pytest.raises(ValueError):
+        T.tree_budgets(P, 0.2)

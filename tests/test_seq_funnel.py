@@ -118,19 +118,19 @@ def test_sell_fail_bottom_voided_by_a_red_confirm_is_not_a_candidate():
 
 def test_ocl_ordinals_follow_the_ladder_tree_numbering():
     from algolab.framework.strategies.ladder import tree as T
-    # The same sequence as test_ladder's "third aggressive OCL" case: aggressive draws a..c, conservative d..e, f refused.
+    # Owner rule (2026-12-12): under one HTF OCL, 1 aggressive LTF OCL, then the conservative level (1 slot).
+    # a takes the aggressive slot; b and c are refused (aggressive full, waiting); d takes the conservative slot.
     ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_ocl", "b"), ("ltf_ocl", "c"),
-          ("htf_cons_touch",), ("ltf_ocl", "d"), ("ltf_ocl", "e"), ("ltf_ocl", "f")]
+          ("htf_cons_touch",), ("ltf_ocl", "d"), ("ltf_ocl", "e")]
     plan = T.plan(ev, 2.5)
-    expected = {"a": "mtf_aggressive_ocl_1", "b": "mtf_aggressive_ocl_2", "c": "mtf_aggressive_ocl_3",
-                "d": "mtf_conservative_ocl_1", "e": "mtf_conservative_ocl_2"}
+    expected = {"a": "htf_aggressive_ocl_1", "d": "htf_conservative_ocl_1"}
     for newest, name in expected.items():
         with F.collect() as f:
             LF._count_ocl_ordinals(plan, newest)              # counted only on the newest bar
         s = f.as_dict()["substages"]
         assert s[name] == 1 and sum(s.values()) == 1, newest
     with F.collect() as f:
-        LF._count_ocl_ordinals(plan, "f")                     # refused draw: nothing counted
+        LF._count_ocl_ordinals(plan, "e")                     # second conservative: refused, nothing counted
     assert sum(f.as_dict()["substages"].values()) == 0
 
 
@@ -140,7 +140,7 @@ def test_a_new_htf_ocl_restarts_the_ocl_ordinals():
     plan = T.plan(ev, 2.5)
     with F.collect() as f:
         LF._count_ocl_ordinals(plan, "c")
-    assert f.as_dict()["substages"]["mtf_aggressive_ocl_1"] == 1   # the second level starts at 1, not 2
+    assert f.as_dict()["substages"]["htf_aggressive_ocl_1"] == 1   # the second level starts at 1, not 2
 
 
 def test_flat_data_is_blocked_at_the_htf_sweep():

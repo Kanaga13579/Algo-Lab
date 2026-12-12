@@ -59,28 +59,30 @@ def test_the_legacy_event_shape_still_means_one_mtf_and_the_latest_htf():
     assert out[1].refused is None and out[3].refused is None
 
 
-# ---- HTF: every live OCL, and the floor rule ---------------------------------------------------------------------
-def test_htf_cycles_keep_a_new_ocl_below_the_last_invalidated_low_only():
-    for seed in range(25):
-        htf = _frame(400, seed)
-        cycles = C.htf_cycles(htf, htf.index[3])
-        for i, c in enumerate(cycles):
-            prior = [d for d in cycles[:i] if d["inval"] is not None and d["inval"] <= htf.index[c["m"]]]
-            if not prior:
-                continue
-            latest = max(prior, key=lambda d: d["inval"])
-            assert c["ocl"]["key_level"] < latest["low"], (seed, i)
-
-
-def test_htf_cycles_can_hold_two_live_ocls():
+# ---- HTF: one live at a time per MTF setup, the next one below the invalidated level ----------------------------
+def test_run_gives_one_live_htf_ocl_at_a_time_and_each_next_one_is_below_the_last_invalidation():
+    seen_chain = False
     for seed in range(60):
-        htf = _frame(400, seed)
-        cycles = C.htf_cycles(htf, htf.index[3])
-        for i, c in enumerate(cycles):
-            for d in cycles[i + 1:]:
-                if (c["inval"] is None or d["m"] < htf.index.get_loc(c["inval"])) and d["m"] > c["m"]:
-                    return
-    raise AssertionError("no stream produced two HTF OCLs live together")
+        mtf = _frame(120, seed, freq="15min")
+        htf = _frame(400, seed, freq="1h")
+        ltf = _frame(3000, seed, freq="1min")
+        ev = C.run("ocl_key", mtf, htf, ltf)
+        if ev is None:
+            continue
+        by_mtf = {}
+        for c in ev.cycles:
+            by_mtf.setdefault(c.mtf_id, []).append(c)
+        for cycles in by_mtf.values():
+            for prev, nxt in zip(cycles, cycles[1:]):
+                seen_chain = True
+                # the next HTF OCL forms after the previous one and below its low (the floor). Its invalidation is
+                # only in the events when it happens before the MTF setup's own invalidation (events are cut there).
+                assert nxt.htf_key_time > prev.htf_key_time
+                assert nxt.htf_low < prev.htf_low
+                prev_inval = [e[-1] for e in ev.tree_events if e[0] == "htf_invalidated" and e[1] == prev.htf_id]
+                if prev_inval:
+                    assert nxt.htf_key_time >= prev_inval[0]
+    assert seen_chain, "no stream produced two HTF OCLs in one MTF setup; the test would prove nothing"
 
 
 # ---- LTF: a new OCL forms below the last invalidated level (item 6) ---------------------------------------------

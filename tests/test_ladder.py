@@ -224,42 +224,6 @@ def _ltf_fracs(out):
     return [d.fraction for d in out if d.event[0] == "ltf_ocl" and d.refused is None]
 
 
-def test_case1_touch_after_the_first_ocl_passes_the_unused_aggressive_budget_down():
-    # unused = 2 x 0.10 = 0.20 %, pool = 0.20 + 0.20 = 0.40 %, four conservative draws of 0.10 %
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("htf_cons_touch",),
-          ("ltf_ocl", "b"), ("ltf_ocl", "c"), ("ltf_ocl", "d"), ("ltf_ocl", "e")]
-    out = T.plan(ev, 2.5)
-    assert out[0].stage == AGG and out[0].fraction == pytest.approx(0.0050)
-    assert out[1].stage == AGG and out[1].fraction == pytest.approx(0.0010)
-    assert out[2].refused is None                                       # touch accepted in the aggressive phase
-    for d in out[3:]:
-        assert d.stage == CONS and d.fraction == pytest.approx(0.0010) and d.refused is None
-    assert sum(_ltf_fracs(out)) == pytest.approx(0.0050)                # 0.10 aggressive + 4 x 0.10 = 0.50 %
-
-
-def test_case2_touch_after_the_third_aggressive_ocl_draws_the_pool_until_empty():
-    # pool = 0.20 %, so exactly two conservative draws; the 6th OCL finds the pool empty
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_ocl", "b"), ("ltf_ocl", "c"),
-          ("htf_cons_touch",), ("ltf_ocl", "d"), ("ltf_ocl", "e"), ("ltf_ocl", "f")]
-    out = T.plan(ev, 2.5)
-    assert [out[i].stage for i in (1, 2, 3)] == [AGG, AGG, AGG]
-    assert out[4].refused is None
-    assert out[5].stage == CONS and out[5].fraction == pytest.approx(0.0010)
-    assert out[6].stage == CONS and out[6].fraction == pytest.approx(0.0010)
-    assert out[7].stage is None and out[7].refused == "htf_slots_used_or_not_armed"
-    assert sum(_ltf_fracs(out)) == pytest.approx(0.0050)
-
-
-def test_case3_no_touch_refuses_the_last_two_and_forfeits_the_unused_budget():
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_ocl", "b"), ("ltf_ocl", "c"),
-          ("ltf_ocl", "d"), ("ltf_ocl", "e")]
-    out = T.plan(ev, 2.5)
-    assert [out[i].stage for i in (1, 2, 3)] == [AGG, AGG, AGG]
-    assert out[4].stage is None and out[4].refused == "htf_slots_used_or_not_armed"
-    assert out[5].stage is None and out[5].refused == "htf_slots_used_or_not_armed"
-    assert sum(_ltf_fracs(out)) == pytest.approx(0.0030)                 # 0.20 % forfeited, not drawn
-
-
 def test_case4_a_second_touch_at_the_same_level_changes_nothing():
     base = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("htf_cons_touch",), ("ltf_ocl", "b"), ("ltf_ocl", "c")]
     once = T.plan(base, 2.5)
@@ -268,44 +232,11 @@ def test_case4_a_second_touch_at_the_same_level_changes_nothing():
     assert _ltf_fracs(twice) == _ltf_fracs(once)                        # same draws, no extra pool
 
 
-def test_case5_htf_invalidation_starts_the_next_htf_ocl_with_a_fresh_pool():
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("htf_invalidated",), ("ltf_ocl", "x"),
-          ("htf_ocl", "H2"), ("ltf_ocl", "c"), ("ltf_ocl", "d"), ("ltf_ocl", "e"), ("ltf_ocl", "f")]
-    out = T.plan(ev, 2.5)
-    assert out[3].refused == "no_open_htf_ocl"                           # H1's pool is gone
-    assert out[4].stage == AGG and out[4].fraction == pytest.approx(0.0050)   # H2 takes its own 0.50 %
-    # fresh H2 pool: three aggressive LTF draws, then a wait (H1's unused budget did not carry)
-    assert [out[i].stage for i in (5, 6, 7)] == [AGG, AGG, AGG]
-    assert out[8].stage is None and out[8].refused == "htf_slots_used_or_not_armed"
-
-
-def test_case6_mtf_level_unused_aggressive_budget_passes_to_mtf_conservative_only():
-    # MTF pool: parent 2.5 %, one aggressive draw 0.50 % -> pool 2.00 %, conservative draws 0.50 % each
-    ev = [("htf_ocl", "H1"), ("mtf_cons_touch",)] + [("htf_ocl", f"h{i}") for i in range(2, 8)]
-    out = T.plan(ev, 2.5)
-    assert out[0].fraction == pytest.approx(0.0050) and out[0].stage == AGG
-    assert out[1].refused is None
-    draws = [d for d in out[2:] if d.refused is None]
-    assert len(draws) == 4 and all(d.stage == CONS and d.fraction == pytest.approx(0.0050) for d in draws)
-    assert sum(d.fraction for d in draws) == pytest.approx(0.0200)
-    assert out[-1].refused == "mtf_slots_used_or_not_armed"
-
-
 def test_case6_mtf_no_touch_forfeits_the_mtf_unused_budget_and_grants_nothing_below():
     ev = [("htf_ocl", f"h{i}") for i in range(1, 6)]
     out = T.plan(ev, 2.5)
     assert sum(d.fraction for d in out if d.refused is None) == pytest.approx(0.0150)   # 1.00 % forfeited
     assert all(d.refused == "mtf_slots_used_or_not_armed" for d in out[3:])
-
-
-def test_case7_first_conservative_draw_after_a_third_aggressive_touch_is_the_same_as_before():
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_ocl", "b"), ("ltf_ocl", "c"),
-          ("htf_cons_touch",), ("ltf_ocl", "d")]
-    out = T.plan(ev, 2.5)
-    assert out[5].stage == CONS and out[5].fraction == pytest.approx(0.0010)   # the same draw as the old gate
-    # Deliberate change: the second draw no longer needs a second touch (owner rule d).
-    out2 = T.plan(ev + [("ltf_ocl", "e")], 2.5)
-    assert out2[6].stage == CONS and out2[6].fraction == pytest.approx(0.0010)
 
 
 def test_touch_before_the_first_ocl_of_a_level_is_refused():
@@ -322,22 +253,6 @@ def test_pool_total_equals_the_parent_budget_when_a_touch_happens(share):
     out = T.plan(ev, 2.5, share)
     parent = T.tree_budgets(2.5, share).htf_slot[AGG]
     assert sum(_ltf_fracs(out)) == pytest.approx(parent)
-
-
-def test_share_080_draws_match_the_formula_and_the_last_draw_is_the_remainder():
-    share = 0.80
-    parent = T.tree_budgets(2.5, share).htf_slot[AGG]                  # 2.5 x 0.8 / 3 = 0.6667 %
-    agg_slot = parent * share / 3                                      # = 0.2667 of parent (not 0.1333)
-    cons_slot = parent * (1 - share) / 2                               # = 0.10 of parent
-    assert agg_slot / parent == pytest.approx(0.8 / 3)
-    ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("htf_cons_touch",)] + [("ltf_ocl", c) for c in "bcdefghijk"]
-    fr = _ltf_fracs(T.plan(ev, 2.5, share))
-    assert fr[0] == pytest.approx(agg_slot)
-    pool = parent - agg_slot                                           # = parent(1-share) + unused aggressive
-    full = int(pool // cons_slot)
-    assert fr[1:1 + full] == [pytest.approx(cons_slot)] * full
-    assert fr[1 + full] == pytest.approx(pool - full * cons_slot)      # the remainder
-    assert sum(fr) == pytest.approx(parent)
 
 
 def _random_events(rng, n):
