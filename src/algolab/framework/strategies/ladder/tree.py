@@ -31,8 +31,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
-AGGRESSIVE_COUNT = 3
+AGGRESSIVE_COUNT = 3        # MTF level: 3 aggressive OCLs, then 2 conservative (owner rule 2026-12-12)
 CONSERVATIVE_COUNT = 2
+HTF_AGGRESSIVE_COUNT = 1    # HTF level (an LTF OCL's budget): 1 aggressive OCL, then the conservative level
+HTF_CONSERVATIVE_COUNT = 1
 SHARE_MIN = 0.30           # known difference: config/risk.json bounds are 50 to 80 (see docs/IMPLEMENTATION_PHASES_LADDER_POOL.md)
 SHARE_MAX = 0.80
 DEFAULT_AGGRESSIVE_SHARE = 0.60
@@ -101,89 +103,96 @@ def tree_budgets(allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
 
 @dataclass
 class SlotGate:
-    """Budget pool for one level (MTF over its HTF OCLs; HTF over its LTF OCLs). See the module docstring.
+    """Budget of one level: an aggressive part split into `aggressive_count` OCL slots, and a conservative part split
+    into `conservative_count` slots. Audit 2026-12-12 (owner rule):
+      - MTF level: 3 aggressive OCLs, then 2 conservative OCLs.
+      - HTF level (an LTF OCL's budget): 1 aggressive OCL, then the conservative level (1 slot).
+    An aggressive slot that is not filled by the time of the conservative touch is moved to the first conservative
+    OCL. Every conservative OCL has the same conservative slot; only the first one also carries that unused
+    aggressive budget. Nothing is created: the parts add up to the parent exactly.
 
-    `parent` is the budget of the level's parent OCL (fraction of equity). Aggressive OCLs draw
-    parent x share / 3. Once touched, every OCL draws parent x (1 - share) / 2 from what is left in the pool.
-    Nothing is created: the pool is parent minus everything drawn so far.
-
-    Legacy docs (from_doc): `armed` maps to `touched`. Pool fields default to zero, so a legacy gate cannot be
-    resumed exactly. Nothing persists a SlotGate today."""
+    `parent` is the budget of the level's parent OCL (fraction of equity)."""
     parent: float = 0.0
     aggressive_share: float = DEFAULT_AGGRESSIVE_SHARE
+    aggressive_count: int = AGGRESSIVE_COUNT
+    conservative_count: int = CONSERVATIVE_COUNT
     aggressive_used: int = 0
     conservative_used: int = 0
     touched: bool = False
     aggressive_drawn: float = 0.0
     conservative_drawn: float = 0.0
-    last_refusal: Optional[str] = None          # why the last on_new_ocl was refused (audit 2026-12-12)
+    carry: float = 0.0                          # unused aggressive budget, moved to the first conservative OCL
+    last_refusal: Optional[str] = None          # why the last on_new_ocl was refused
 
     def __post_init__(self) -> None:
         self.aggressive_share = validate_share(self.aggressive_share)
 
     @property
     def aggressive_slot(self) -> float:
-        return float(self.parent) * self.aggressive_share / AGGRESSIVE_COUNT
+        return float(self.parent) * self.aggressive_share / self.aggressive_count
 
     @property
     def conservative_slot(self) -> float:
-        return float(self.parent) * (1.0 - self.aggressive_share) / CONSERVATIVE_COUNT
+        return float(self.parent) * (1.0 - self.aggressive_share) / self.conservative_count
 
     @property
     def pool_left(self) -> float:
+        """Budget not yet drawn at this level (aggressive slots not formed are still in it until the touch)."""
         return max(0.0, float(self.parent) - self.aggressive_drawn - self.conservative_drawn)
 
     @property
     def waiting(self) -> bool:
-        """No touch yet, and the 3 aggressive OCLs are used: the level waits for a conservative touch."""
-        return not self.touched and self.aggressive_used >= AGGRESSIVE_COUNT
+        """No touch yet, and every aggressive OCL is used: the level waits for a conservative touch."""
+        return not self.touched and self.aggressive_used >= self.aggressive_count
 
     def on_conservative_touch(self) -> bool:
-        """Ends the aggressive phase. Accepted once per level, after its first OCL. Returns True when accepted."""
+        """Ends the aggressive phase. Accepted once per level, after its first OCL. Moves the unused aggressive
+        slots to the carry for the first conservative OCL. Returns True when accepted."""
         if self.touched or self.aggressive_used == 0:
             return False
         self.touched = True
+        self.carry = max(0, self.aggressive_count - self.aggressive_used) * self.aggressive_slot
         return True
 
     def on_new_ocl(self) -> Tuple[Optional[str], float]:
-        """A new OCL forms. Returns (stage it takes, budget it draws), or (None, 0.0) when refused.
-        The reason is kept in last_refusal. Conservative draws are limited by the pool, not by a count: after a touch,
-        unused aggressive budget passes down, so the pool can give more than CONSERVATIVE_COUNT slots (owner design,
-        tests/test_ladder.py). The funnel names every conservative slot by its number."""
+        """A new OCL forms. Returns (stage it takes, budget it draws), or (None, 0.0) when refused."""
         self.last_refusal = None
         if not self.touched:
-            if self.aggressive_used < AGGRESSIVE_COUNT:
+            if self.aggressive_used < self.aggressive_count:
                 self.aggressive_used += 1
                 draw = self.aggressive_slot
                 self.aggressive_drawn += draw
                 return AGGRESSIVE, draw
             self.last_refusal = "aggressive_slots_full_waiting"
             return None, 0.0                          # waiting for a conservative touch
-        left = self.pool_left
-        if left <= EPS:
-            self.last_refusal = "pool_empty"
-            return None, 0.0                          # pool empty
-        draw = min(self.conservative_slot, left)      # the last draw takes the remainder
+        if self.conservative_used >= self.conservative_count:
+            self.last_refusal = "conservative_slots_full"
+            return None, 0.0
+        draw = self.conservative_slot + (self.carry if self.conservative_used == 0 else 0.0)
         self.conservative_used += 1
         self.conservative_drawn += draw
         return CONSERVATIVE, draw
 
     def to_doc(self) -> Dict[str, object]:
         return {"parent": self.parent, "aggressive_share": self.aggressive_share,
+                "aggressive_count": self.aggressive_count, "conservative_count": self.conservative_count,
                 "aggressive_used": self.aggressive_used, "conservative_used": self.conservative_used,
                 "touched": self.touched, "aggressive_drawn": self.aggressive_drawn,
-                "conservative_drawn": self.conservative_drawn}
+                "conservative_drawn": self.conservative_drawn, "carry": self.carry}
 
     @staticmethod
     def from_doc(d: Dict[str, object]) -> "SlotGate":
         return SlotGate(
             parent=float(d.get("parent", 0.0)),
             aggressive_share=float(d.get("aggressive_share", DEFAULT_AGGRESSIVE_SHARE)),
+            aggressive_count=int(d.get("aggressive_count", AGGRESSIVE_COUNT)),
+            conservative_count=int(d.get("conservative_count", CONSERVATIVE_COUNT)),
             aggressive_used=int(d["aggressive_used"]),
             conservative_used=int(d["conservative_used"]),
             touched=bool(d.get("touched", d.get("armed", False))),
             aggressive_drawn=float(d.get("aggressive_drawn", 0.0)),
             conservative_drawn=float(d.get("conservative_drawn", 0.0)),
+            carry=float(d.get("carry", 0.0)),
         )
 
 
@@ -269,7 +278,8 @@ def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
                 out.append(Decision(ev, "mtf", None, 0.0, "mtf_slots_used_or_not_armed"))
                 continue
             mtf_ctx = (stage, _slot_no(gate, stage), budget)
-            htf_gates[hid] = [SlotGate(parent=budget, aggressive_share=share), mtf_ctx]
+            htf_gates[hid] = [SlotGate(parent=budget, aggressive_share=share, aggressive_count=HTF_AGGRESSIVE_COUNT,
+                                       conservative_count=HTF_CONSERVATIVE_COUNT), mtf_ctx]
             cur_htf = hid
             out.append(Decision(ev, "mtf", stage, budget, None, slot=mtf_ctx[1]))
         elif kind == "htf_cons_touch":
@@ -312,7 +322,9 @@ def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
                 out.append(Decision(ev, "ltf", None, 0.0, "already_used"))
             else:
                 o["cons"] = True
-                out.append(Decision(ev, "ltf", "leaf_conservative", o["budget"] * (1.0 - share), None,
+                # an LTF OCL whose aggressive entry never filled moves that share to its conservative entry
+                leaf = o["budget"] * (1.0 - share) + (0.0 if o["agg"] else o["budget"] * share)
+                out.append(Decision(ev, "ltf", "leaf_conservative", leaf, None,
                                     context=(o["ctx"][0], o["ctx"][1], "leaf_conservative")))
         elif kind == "ltf_invalidated":
             o = ltf.get(ev[1])

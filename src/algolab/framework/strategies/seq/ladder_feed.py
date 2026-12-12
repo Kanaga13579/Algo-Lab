@@ -53,9 +53,9 @@ def _count_substages(tree_events: list, newest) -> None:
 
 
 def _count_ocl_ordinals(plan: list, newest) -> None:
-    """Ordinal of each accepted LTF OCL draw within its HTF OCL level, as the ladder tree numbers them: aggressive
-    1..AGGRESSIVE_COUNT, then conservative 1..CONSERVATIVE_COUNT. A new htf_ocl starts a fresh level. Counted only
-    for draws on the newest closed LTF bar. The HTF OCL's own draw is not an LTF OCL, so it is not counted."""
+    """Ordinal of each accepted LTF OCL draw within its HTF OCL, as the ladder numbers them: the HTF level has
+    HTF_AGGRESSIVE_COUNT aggressive OCL slot(s), then HTF_CONSERVATIVE_COUNT conservative slot(s). A new htf_ocl starts
+    a fresh level. Counted only for draws on the newest closed LTF bar (audit 2026-12-12: names are htf_*)."""
     agg = cons = 0
     for d in plan:
         if d.event[0] == "htf_ocl":
@@ -65,10 +65,10 @@ def _count_ocl_ordinals(plan: list, newest) -> None:
             continue
         if d.stage == T.AGGRESSIVE:
             agg += 1
-            name = f"mtf_aggressive_ocl_{agg}" if agg <= T.AGGRESSIVE_COUNT else None
+            name = f"htf_aggressive_ocl_{agg}" if agg <= T.HTF_AGGRESSIVE_COUNT else None
         elif d.stage == T.CONSERVATIVE:
             cons += 1
-            name = f"mtf_conservative_ocl_{cons}" if cons <= T.CONSERVATIVE_COUNT else None
+            name = f"htf_conservative_ocl_{cons}" if cons <= T.HTF_CONSERVATIVE_COUNT else None
         else:
             continue
         if name is not None and d.event[-1] == newest:
