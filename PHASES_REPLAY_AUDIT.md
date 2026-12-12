@@ -40,6 +40,13 @@ Last updated: 2026-12-09. Nothing here enables a strategy. `framework.enabled` s
 
 Phases 5 and 6 are not started.
 
+## 2026-12-12 status
+
+- Owner enabled seq_engulfing trial 9 (GBPUSD) in `8ae01f0` (Dec 9). Its recorded validation (54 trades, PF 1.85) predates the Hilega-Milega gate (Dec 10, narrowed to MTF in Dec 11). The validation fingerprint did not cover code, so that report still looked valid. Fixed: the fingerprint now covers the framework and backtest code, so the report goes stale and entries are blocked until `algolab validate` is run again.
+- A14 now reads: seq_engulfing is enabled by the owner decision; the other four seq_* stay disabled. A test encodes this.
+- Fail-type setups no longer place BUY orders (see `docs/PLAN_FIXES_2026-12-12.md`).
+- Full plan and steps: `docs/PLAN_FIXES_2026-12-12.md`.
+
 ## Phase 1 settings
 
 `protect.round_trip_cost_pips = 2.5` comes from `config/backtest.json` costs (1.2 pip spread plus $3.50 per lot per side,

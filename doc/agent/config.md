@@ -5,7 +5,7 @@ JSON settings. A change here can change live trading or invalidate validation.
 ## Files
 - `framework.json`: Bot settings. `enabled` (off until validated), `timeframe`, `max_open`, `risk_per_trade`, `max_lots`, `magic`, `deviation_points`, `max_spread_atr`, `strategies`, `entry_gate`, `max_margin_use`.
 - `prop.json`: funded-account rules, flat (one firm). Added keys beyond the plan: `weekend_close_utc`, `buffer_of_daily_room_pct` (8), `per_order_max_pct` (0.4), and the `news` block (scraper off, manual blackout list empty). Set the firm's real numbers from its terms. `session_window_ist` (null = no window) is an owner window in IST: `{"start": "HH:MM", "end": "HH:MM"}`; new entries are refused outside it, and a start after the end runs past midnight. Open positions are not closed by it.
-- `risk.json`: personal-account risk settings (`framework/personal.py`). Placeholder values until the owner adjusts them in the dashboard. `target_rr` is null, which blocks live trading. `framework.json` `cycle_interval_minutes` (5) is the expected cycle interval and must equal the LTF of enabled strategies (plan 6.11). `peg_topup_attempts` (default 2) is how many cycles an unfilled entry remainder is re-sent before it is dropped. Aggressive share must stay between `aggressive_share_min_pct` and `aggressive_share_max_pct` (50–80 by default); out-of-range values are refused, not clamped.
+- `risk.json`: personal-account risk settings (`framework/personal.py`). Placeholder values until the owner adjusts them in the dashboard. `target_rr` is 2.0 (it was null in an older version; null blocks personal live trading). `framework.json` `cycle_interval_minutes` (5) is the expected cycle interval and must equal the LTF of enabled strategies (plan 6.11). `peg_topup_attempts` (default 2) is how many cycles an unfilled entry remainder is re-sent before it is dropped. Aggressive share must stay between `aggressive_share_min_pct` and `aggressive_share_max_pct` (50–80 by default); out-of-range values are refused, not clamped.
 - `live.json`: live sizing and limits.
 - `ops.json`: ops settings, including the symbol list.
 - `backtest.json`: spreads, commission, and cost model used by replay and validation.
@@ -17,6 +17,7 @@ JSON settings. A change here can change live trading or invalidate validation.
 
 ## Contracts
 - Both `risk.json` and `prop.json` are in the validation fingerprint. Editing either makes an old validation stale.
+- The validation fingerprint also covers the code of `src/algolab/framework/` and `src/algolab/backtest/` (since 2026-12-12). A code change to the strategy makes an old validation stale, the same as a config change.
 - Dashboard edits (`risk.json`, `prop.json`) need `DASH_ALLOW_WRITES=true`. Each save writes a `.bak` and an audit line in `state/`.
 - No secrets in config. Use environment variables (`.env`, never committed).
 - Changing `framework.json` `magic` changes which positions the bot considers its own. Treat it as a breaking change.

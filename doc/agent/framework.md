@@ -22,6 +22,7 @@ The Bot and its building blocks: symbols, timeframes, prop rules, stop and exit 
 - Prop mode and the Bot's default gate must both pass. Return the first failure.
 - Ladder gate (plan 6.5, owner 2026-12-11): each level is a budget pool. The first 3 OCLs take aggressive slots (parent x share / 3). A conservative touch ends the aggressive phase. After a touch each OCL draws parent x (1 - share) / 2 from what is left in the pool. Unused budget passes down only within a level, and is forfeited at HTF invalidation and at the end of the MTF cycle. The planner (`ladder/tree.py` `plan()`) must never create budget and must stay stateless.
 - Replay and e2e must use the active prop profile and the costs from `config/backtest.json`.
+- Fail-type seq setups (`sequence.FAIL_KINDS`: egpattern_body, ocl_top, ocl_bottom) place no orders. The entry path builds BUY orders only, so these stay off until a SELL path is written and validated (2026-12-12).
 
 ## Replay speed contract (audit A12)
 The replay and the live cycle share one code path, so these caches must never change a decision. Each one is exact:

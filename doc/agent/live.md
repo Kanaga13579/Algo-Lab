@@ -27,7 +27,7 @@ The only code path that can place broker orders. Everything here is gated by `DR
 - **H1**: `manage()` and `flatten()` take no `dry_run` argument, so existing positions can be closed in dry-run mode.
 - **H2**: `manage()` catches only `AdapterError`. Any other exception stops management for all positions.
 - **M4**: When a prop guard exists, `combined_gate()` returns the prop check without calling `prev_gate`.
-- **L4**: `net_deposits()` requests deals from epoch 0 every cycle. Cache the total and fetch only newer deals.
+- **L4** (fixed in code; `net_deposits()` keeps deals in `state/net_deposits.json` and fetches from one day before the last call): verified 2026-12-12.
 
 ## Tests to add
 - Tick 2 h old → cycle refuses to trade.
