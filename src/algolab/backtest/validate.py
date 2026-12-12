@@ -75,10 +75,30 @@ def _fingerprint_payload(item: bool) -> dict:
         "prop": json.loads((ROOT / "config" / "prop.json").read_text()),
         "ops": json.loads((ROOT / "config" / "ops.json").read_text()),
         "live": json.loads((ROOT / "config" / "live.json").read_text()),
+        "code": code_fingerprint(),
     }
     if not item:
         payload["symbols"] = _enabled_symbols()
     return payload
+
+
+CODE_DIRS = ("framework", "backtest")     # the packages whose code decides what trades and how it is validated
+
+
+def code_fingerprint() -> str:
+    """Hash of every .py file under the trading and validation packages (path and bytes, sorted).
+    A code change makes the validation report stale, the same as a config change. Without this, a change to the
+    strategy code after validation (for example a new entry filter) would leave the old report valid.
+    Read on every gate call; the packages are small, so this costs milliseconds."""
+    h = hashlib.sha256()
+    base = ROOT / "src" / "algolab"
+    for sub in CODE_DIRS:
+        for f in sorted((base / sub).rglob("*.py")):
+            h.update(f.relative_to(ROOT).as_posix().encode())
+            h.update(b"\0")
+            h.update(f.read_bytes())
+            h.update(b"\0")
+    return h.hexdigest()
 
 
 def _hash(payload: dict) -> str:
