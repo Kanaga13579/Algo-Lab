@@ -143,4 +143,4 @@ Tests: 2297 passed, 4 skipped. Replay pin unchanged.
 - Decisions for you:
   1. Equal split of the allocation across live MTF setups (alternative: weight by recency).
   2. An LTF OCL that forms under two live HTF OCLs belongs to the older one.
-- Tests: 2867 passed, 4 skipped (full suite, before the 8 new tests were added; those pass on their own).
+- Tests: 2875 passed, 4 skipped (full suite, final).
