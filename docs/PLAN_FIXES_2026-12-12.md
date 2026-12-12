@@ -38,9 +38,10 @@ Written before the code changes, as CLAUDE.md asks. Status is updated as each st
 
 ## Steps and status
 - [x] Plan written
-- [ ] Fix 1 (validation covers code) + test
-- [ ] Fix 2 (fail-type kinds emit no orders) + test
-- [ ] Fix 3 (scheduler default from config)
-- [ ] Fix 4 (dashboard loop pause from config) + test
-- [ ] Fix 5 (test drift; replay pin re-set with cause)
-- [ ] Full test run, commit, push, zip
+- [x] Fix 1 (validation covers code) + test
+- [x] Fix 2 (fail-type kinds emit no orders) + test
+- [x] Fix 3 (scheduler default from config)
+- [x] Fix 4 (dashboard loop pause from config) + test
+- [x] Fix 5 (test drift; replay pin re-set with cause)
+- [x] Full test run: 2131 passed, 4 skipped (baseline was 2118 passed, 3 failed)
+- [ ] Commit, push, zip
