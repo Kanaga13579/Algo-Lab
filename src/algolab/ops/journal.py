@@ -105,6 +105,32 @@ def _setup_key(row: dict[str, Any]) -> str:
     return str(row["setup"]) if row.get("setup") else f"ticket:{row.get('ticket')}"
 
 
+Z_ONE_SIDED_95 = 1.6448536269514722
+
+
+def expectancy_stats(rows: list[dict[str, Any]] | None = None, limit: int | None = None) -> dict[str, Any]:
+    """Expectancy in R over the closed trades whose R is known (audit 2026-12-12).
+    R = broker P&L / planned loss at the stop, so one R is the same risk on every symbol.
+    expectancy_r is the mean R per trade. expectancy_lb_r is its one-sided 95 % lower bound
+    (mean - z * sd / sqrt(n)): a positive value means the edge is not explained by luck alone."""
+    closes = [r for r in usable_closes(rows) if r.get("r") is not None]
+    rs = [float(r["r"]) for r in closes][-limit:] if limit else [float(r["r"]) for r in closes]
+    n = len(rs)
+    if n == 0:
+        return {"n": 0, "win_rate": None, "expectancy_r": None, "expectancy_lb_r": None,
+                "avg_win_r": None, "avg_loss_r": None, "profit_factor": None}
+    wins = [x for x in rs if x > 0]
+    losses = [x for x in rs if x <= 0]
+    mean = sum(rs) / n
+    sd = (sum((x - mean) ** 2 for x in rs) / (n - 1)) ** 0.5 if n > 1 else 0.0
+    gross_loss = -sum(losses)
+    return {"n": n, "win_rate": round(len(wins) / n, 4), "expectancy_r": round(mean, 4),
+            "expectancy_lb_r": round(mean - Z_ONE_SIDED_95 * sd / n ** 0.5, 4),
+            "avg_win_r": round(sum(wins) / len(wins), 4) if wins else None,
+            "avg_loss_r": round(sum(losses) / len(losses), 4) if losses else None,
+            "profit_factor": round(sum(wins) / gross_loss, 3) if gross_loss > 0 else None}
+
+
 def entry_gate(cfg: dict | None) -> tuple[bool, str]:
     """Gate for new framework entries. Disabled -> allowed.
     Warm-up: until min_trades closes exist, up to warmup_entries opens are allowed. Without this the
@@ -117,6 +143,8 @@ def entry_gate(cfg: dict | None) -> tuple[bool, str]:
     setups = {_setup_key(r) for r in rows if r.get("kind") == "open" and r.get("source") == "framework"}
     n_setups = len(setups)
     min_trades = int(cfg["min_trades"])
+    if cfg.get("mode", "winrate") == "expectancy":
+        return _expectancy_gate(cfg, rows, closes, n_setups)
     if len(closes) < min_trades:
         if n_setups < int(cfg["warmup_entries"]):
             return True, f"warm-up: {n_setups}/{cfg['warmup_entries']} entries, {len(closes)} closed"
@@ -124,3 +152,22 @@ def entry_gate(cfg: dict | None) -> tuple[bool, str]:
     recent = [float(r["pnl"]) for r in closes][-int(cfg["window"]):]
     return entry_allowed(recent, min_trades=min_trades,
                          min_lower_bound=float(cfg["min_lower_bound"]))
+
+
+def _expectancy_gate(cfg: dict, rows, closes, n_setups: int) -> tuple[bool, str]:
+    """Expectancy mode (audit 2026-12-12): entries need the lower bound of the expectancy in R, over the last `window`
+    closed trades with a known R, to reach min_expectancy_r. Warm-up works as in the win-rate mode."""
+    min_trades = int(cfg["min_trades"])
+    stats = expectancy_stats(rows, limit=int(cfg["window"]))
+    n = stats["n"]
+    if n < min_trades:
+        if n_setups < int(cfg["warmup_entries"]):
+            return True, f"warm-up: {n_setups}/{cfg['warmup_entries']} entries, {n} closed with R"
+        return False, f"entry gate: {n} closed trades with R, need {min_trades} before more entries"
+    lb = stats["expectancy_lb_r"]
+    floor = float(cfg.get("min_expectancy_r", 0.0))
+    if lb < floor:
+        return False, (f"expectancy gate: lower bound {lb:+.3f} R over {n} trades is below {floor:+.3f} R "
+                       f"(mean {stats['expectancy_r']:+.3f} R)")
+    return True, f"expectancy lower bound {lb:+.3f} R over {n} trades meets {floor:+.3f} R"
+
