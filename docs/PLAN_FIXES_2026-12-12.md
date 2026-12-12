@@ -117,3 +117,30 @@ This changes budget accounting at all three levels and needs its own parity and 
 step, and it needs your go-ahead.
 
 Tests: 2297 passed, 4 skipped. Replay pin unchanged.
+
+## Round 5 (requested): floor rule for LTF, and MTF and HTF live until invalidated
+
+- [x] LTF floor (item 6): a new LTF OCL must form below the low of the last invalidated LTF OCL, and that floor
+  holds until the next invalidation. The old rule cleared the floor when an OCL formed.
+- [x] HTF live until invalidated: `htf_cycles` returns every HTF OCL that is touched, not only the first one. A new
+  HTF OCL must form below the low of the latest HTF OCL invalidated before it formed (the same floor rule). Each HTF
+  OCL stays live until its own close below its low.
+- [x] MTF live until invalidated: `mtf_touches` returns every touched MTF setup. Each stays live until its own
+  invalidation. Its events are cut at that invalidation.
+- [x] Planner: a budget gate per MTF setup and per HTF OCL, keyed by id. Events carry their parent ids. Events
+  without ids keep the old meaning (one MTF, the latest HTF).
+- [x] Allocation: the MTF setups in one evaluation share the allocation equally, so the total never exceeds it.
+  Stateless, so the same events always give the same split.
+- [x] An LTF OCL that forms in two HTF cycles belongs to the older cycle. The newer cycle drops it.
+- [x] Test correction: `test_the_tree_never_budgets_more_than_the_allocation` summed every level. A level's budget is
+  drawn from the one above it, so the same money was counted two or three times. It now checks the MTF draws and the
+  LTF leaves (the orders), each within the allocation. Across 248 fixtures the worst leaf sum is 1.4 % and the worst
+  MTF sum 1.8 %.
+- Effects: the funnel's HTF sweeps on the fixture rose from 49 to 59 bars. Synthetic replay time rose from 8.5 s to
+  9.8 s.
+- Not verified: the replay pin passes unchanged, but this sample places no orders in either version, so it does not
+  test the ladder. The new behaviour is covered by tests/test_live_objects.py and the funnel totals.
+- Decisions for you:
+  1. Equal split of the allocation across live MTF setups (alternative: weight by recency).
+  2. An LTF OCL that forms under two live HTF OCLs belongs to the older one.
+- Tests: 2867 passed, 4 skipped (full suite, before the 8 new tests were added; those pass on their own).

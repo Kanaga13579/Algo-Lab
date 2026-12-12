@@ -54,3 +54,9 @@ Validate each mode separately. A result for one does not cover the other.
 - Results cover the time since the setup started, not only the last `count` bars. A restart clears the kept state.
 - Funnel: `gates` and `substages` count distinct events; `per_bar` keeps the old per-bar counts.
 
+
+## Live objects (audit 2026-12-12, round 5)
+- MTF setups, HTF OCLs and LTF OCLs each stay live from their touch until their own invalidation.
+- Floor rule at every level: a new OCL forms below the low of the latest invalidated OCL of the same level, until the next invalidation.
+- The planner (`ladder/tree.py` `plan`) keeps one budget gate per MTF setup and per HTF OCL. The MTF setups of one evaluation share the allocation equally.
+- Events carry their parent ids: `htf_ocl` (id, mtf, t), `ltf_ocl` (id, htf, t), `mtf_cons_touch` (mtf, t), `htf_cons_touch` (htf, t), `htf_invalidated` (htf, t). The older shapes without ids still mean one MTF and the latest HTF.
