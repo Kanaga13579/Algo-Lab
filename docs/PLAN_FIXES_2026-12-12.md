@@ -84,3 +84,36 @@ Written before the code changes, as CLAUDE.md asks. Status is updated as each st
     (the first-call figure of 57 ms included the import). Skipping unchanged state writes was tried and reverted:
     it broke the documented rule that live writes always happen, and the saving is small.
 - Tests: 2148 passed, 4 skipped (full suite). The replay pin passes unchanged.
+
+## Round 4 (requested): ladder and live objects
+
+Checked against the code, claim by claim:
+- SlotGate refusals: confirmed. Refused OCLs returned (None, 0.0) with no reason and were not in the funnel.
+  Fixed: `SlotGate.last_refusal` names the reason (aggressive_slots_full_waiting, pool_empty), and the funnel
+  counts every refused OCL on the newest bar as `refused_<event>:<reason>`.
+- Conservative count: NOT a defect in the owner's design. After a touch, unused aggressive budget passes down,
+  and the pool draws conservative slots until empty (tests/test_ladder.py pins this, including that the total
+  equals the parent budget). A cap at 2 would break that. I tried it and reverted it. The defect is the funnel,
+  which named only slots 1 and 2. Fixed: every conservative and aggressive slot is counted by its number.
+- HTF search: confirmed. `_htf_stage_raw` stopped at the first OCL whose key was not yet touched. Fixed: it keeps
+  looking, so a second OCL formed while the first waits is seen. Effect on the synthetic fixture: 8 bars that had
+  no sweep now have one (19 -> 11 bars without a sweep).
+- buffer_room: confirmed supplied. The ladder context is built only when personal settings exist, and
+  `personal_buffer_room()` is passed every time. A None value cannot reach `book.place`. A real zero (cap used up)
+  is refused as `no_buffer_room` and counted.
+- target_rr: the claim does not match the committed config. `risk.json` target_rr is 2.0, and the live runner
+  passes personal.target_rr to the ladder. The strategy-level target_rr in framework.json is null but not used by
+  the live path. While target_rr is null, aggressive orders are refused by design (fail closed).
+- LTF concurrency: fixed. Touched LTF OCLs stay live until their own close below their low. New OCLs form on any bar
+  (cooldown below the last invalidated low still applies). Pending OCLs are no longer dropped when another touches.
+  The planner already tracks open LTF OCLs by id, so no planner change was needed.
+
+NOT done in this round: MTF and HTF concurrency. The planner keeps one MTF gate (per MTF setup) and one HTF gate
+(per HTF OCL) at a time (`htf = SlotGate(...)`, `htf = None` on htf_invalidated). Making them live together needs:
+- one SlotGate per live MTF setup and per live HTF OCL, keyed by id, not one `mtf` and one `htf`;
+- ltf_ocl events carrying their parent HTF OCL id, and htf_ocl events carrying their parent MTF setup id;
+- run() to keep every touched MTF setup and every untouched-or-live HTF OCL, not only the newest.
+This changes budget accounting at all three levels and needs its own parity and validation runs. It is the next
+step, and it needs your go-ahead.
+
+Tests: 2297 passed, 4 skipped. Replay pin unchanged.
