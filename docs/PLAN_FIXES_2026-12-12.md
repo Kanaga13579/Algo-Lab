@@ -194,3 +194,17 @@ Tests: 2876 passed, 4 skipped.
 - Example (MTF level, 2.5 % allocation, 60/40): a touch with nothing formed, then two HTF OCLs. The first takes
   0.005 + 0.015 = 0.020; the second takes 0.005. Total 0.025.
 - Tests: 2877 passed, 4 skipped.
+
+## Round 9 (owner choice: option B): an LTF OCL draws its HTF slot when it goes live
+
+- Forming an LTF OCL draws nothing. It is recorded as open, under its HTF OCL.
+- Its HTF slot is drawn at its aggressive touch (when it goes live). The draw uses the HTF pool's aggressive slots
+  (3) before the HTF conservative touch, and its conservative slots (2) after it, with the unused aggressive
+  budget pooled to the first conservative OCL.
+- A pattern killed before its touch uses no slot. Example: L1 forms and is killed; L2 forms, touches and gets slot 1.
+- Refusals move to the touch: `htf_slots_used_or_not_armed` or `no_open_htf_ocl` at `ltf_agg_touch`. A conservative
+  touch on an LTF OCL that is not live is refused (`not_live`).
+- Funnel: the HTF ordinals and slots are counted at the aggressive touch, from its context.
+- Tests: 2878 passed, 4 skipped. Restored two ratio tests that were dropped during the edit, and checked the test-name
+  list against the last commit.
+- Validate again on real data: the HTF slot timing changes which OCLs get a slot.
