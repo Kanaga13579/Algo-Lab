@@ -48,7 +48,7 @@ def _htf_stage_ref(htf, start_time, floor):
             continue
         touches = [p for p in range(m + 1, len(htf)) if hl[p] <= o["key_level"] <= hh[p]]
         if not touches:
-            return None
+            continue          # audit 2026-12-12: an untouched OCL no longer ends the search; later OCLs are seen
         return m, o, touches[0]
     return None
 

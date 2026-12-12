@@ -155,7 +155,8 @@ def test_flat_data_is_blocked_at_the_htf_sweep():
 
 
 def test_every_bar_is_counted_once_and_totals_are_exact():
-    # Fixture seeds 0-59 for egpattern_open: 19 bars have no HTF sweep, 41 have a sweep but no newest-bar trigger.
+    # Fixture seeds 0-59 for egpattern_open: 11 bars have no HTF sweep, 49 have a sweep but no newest-bar trigger.
+    # (Was 19 / 41 before 2026-12-12: an HTF OCL whose key was untouched hid a later touched OCL.)
     # No seed gives an order here, so the order path is covered by the counts staying at zero.
     totals = {"htf_sweep_ok": 0, "ltf_trigger_ok": 0, "risk_rr_ok": 0, "no_htf_sweep": 0, "no_ltf_trigger": 0}
     for seed in range(60):
@@ -171,8 +172,8 @@ def test_every_bar_is_counted_once_and_totals_are_exact():
             totals[r] += d["blocks"].get(r, 0)
         # a bar either passes the HTF sweep or is blocked there, never both
         assert (d["gates"]["htf_sweep_ok"] == 1) != ("no_htf_sweep" in d["blocks"])
-    assert totals == {"htf_sweep_ok": 41, "ltf_trigger_ok": 0, "risk_rr_ok": 0,
-                      "no_htf_sweep": 19, "no_ltf_trigger": 41}
+    assert totals == {"htf_sweep_ok": 49, "ltf_trigger_ok": 0, "risk_rr_ok": 0,
+                      "no_htf_sweep": 11, "no_ltf_trigger": 49}
 
 
 def test_zero_equity_is_blocked_after_the_htf_sweep():

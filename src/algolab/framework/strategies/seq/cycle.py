@@ -113,8 +113,10 @@ def htf_swing_seen(htf: pd.DataFrame, touch_time) -> bool:
 
 
 def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float]):
-    """First HTF OCL (oldest first) forming at or after start_time, with its key touched after it forms.
-    With a floor, the key must sit below it. Returns (end_index, ocl, touch_index) or None."""
+    """First HTF OCL (oldest first) forming at or after start_time whose key is touched after it forms.
+    With a floor, the key must sit below it. Returns (end_index, ocl, touch_index) or None.
+    Audit 2026-12-12: an OCL whose key is not touched yet no longer stops the search. A later OCL that is touched is
+    returned, so a second OCL formed while the first is still waiting is seen."""
     _, hh, hl, _ = _arrays(htf)
     # The index is sorted, so "index[m] < start_time" is "m < first": one binary search, not a scan from bar 3.
     first = max(3, int(htf.index.searchsorted(start_time, side="left")))
@@ -127,7 +129,7 @@ def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float]):
         key = o["key_level"]
         hit = np.flatnonzero((hl[m + 1:] <= key) & (key <= hh[m + 1:]))   # first touch after m, vectorised
         if not hit.size:
-            return None                       # OCL formed, key not touched yet
+            continue                          # formed, key not touched yet: keep looking at later OCLs
         return m, o, m + 1 + int(hit[0])
     return None
 
@@ -190,7 +192,7 @@ class _LtfRun:
         self.mtf_inval_time = mtf_inval_time
         self.last_t = None            # time of the last bar processed
         self.seq = 0                  # bars processed so far
-        self.cur = None
+        self.active: list = []        # touched OCLs, live until their own invalidation (audit 2026-12-12)
         self.pending: list = []
         self.prev_low = None
         self.status = "waiting"
@@ -218,53 +220,59 @@ class _LtfRun:
         self.last_t = ltf.index[n_l]
 
     def _step(self, ltf, k, n_l, t, lh, ll, lc) -> None:
+        """One bar. Audit 2026-12-12: several LTF OCLs are live at once. A touched OCL stays live until its own close
+        below its low (invalidation); a pending OCL waits for its aggressive level or dies below its low; a new OCL
+        forms on any bar, subject to the cooldown below the last invalidated low. Nothing forming while another is
+        live is lost."""
         seq = self.seq
         if k == n_l:
             F.hit("ltf_window_checked")           # the loop reached the newest bar without an invalidation
             F.unique_hit("ltf_window_checked", self.after_time)
-        cur = self.cur
-        if cur is not None and seq > cur["born"]:
-            if lc[k] < cur["low"]:
+        # 1. live (touched) OCLs: invalidation, and the conservative touch
+        still = []
+        for cur in self.active:
+            if seq > cur["born"] and lc[k] < cur["low"]:
                 self.prev_low = cur["low"]
                 self.events.append(("invalidated", cur["id"], cur["low"], t))
                 self.tree.append(("ltf_invalidated", cur["id"], t))
-                self.cur = None                   # falls through: this bar may form a new pattern
-            else:
-                if cur["agg_touched"] and not cur["cons_touched"] and ll[k] <= cur["cons"] <= lh[k]:
-                    self.events.append(("conservative", cur["id"], cur["cons"], t))
-                    self.tree.append(("ltf_cons_touch", cur["id"], t))
-                    cur["cons_touched"] = True
-                return
-        if self.cur is None:
-            dropped = [p for p in self.pending if seq > p["born"] and lc[k] < p["low"]]
-            for p in dropped:                                    # audit 2026-12-12: a pending pattern killed before touch
-                F.unique_hit("ltf_pending_invalidated", p["id"])
-            self.pending = [p for p in self.pending if not (seq > p["born"] and lc[k] < p["low"])]
-            chosen = next((p for p in self.pending
-                           if seq > p["born"] and seq - p["born"] >= p["delay"] and ll[k] <= p["agg"] <= lh[k]),
-                          None)
-            if chosen is not None:
-                self.cur = chosen
-                chosen["agg_touched"] = True
-                self.pending = []
-                self.events.append(("aggressive", chosen["id"], chosen["agg"], t))
-                self.tree.append(("ltf_agg_touch", chosen["id"], t))
-                return
-            found = P.ltf_patterns(ltf, k)
-            formed = [o for o in found if self.prev_low is None or o["key_level"] < self.prev_low]
-            if k == n_l and len(formed) < len(found):
-                F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the cooldown below prev_low
-                F.unique_hit("ltf_duplicate_or_cooldown_blocked", f"{t}|{len(found) - len(formed)}")
-            for o in formed:
-                s = o["start"]
-                cand = {"id": f"{ltf.index[k]}|{o['break']}", "born": seq,
-                        "delay": max(1, int(o["touch_from"]) - k), "agg": o["key_level"],
-                        "cons": o["conservative"], "low": float(min(ll[s: s + o["pattern_len"]])),
-                        "agg_touched": False, "cons_touched": False}
-                self.pending.append(cand)
-                self.tree.append(("ltf_ocl", cand["id"], t))
-            if formed:
-                self.prev_low = None
+                continue
+            if cur["agg_touched"] and not cur["cons_touched"] and ll[k] <= cur["cons"] <= lh[k]:
+                self.events.append(("conservative", cur["id"], cur["cons"], t))
+                self.tree.append(("ltf_cons_touch", cur["id"], t))
+                cur["cons_touched"] = True
+            still.append(cur)
+        self.active = still
+        # 2. pending OCLs: killed below their low before touching, or touched on this bar
+        dropped = [p for p in self.pending if seq > p["born"] and lc[k] < p["low"]]
+        for p in dropped:                         # a pending pattern killed before touch
+            F.unique_hit("ltf_pending_invalidated", p["id"])
+        self.pending = [p for p in self.pending if not (seq > p["born"] and lc[k] < p["low"])]
+        touched = [p for p in self.pending
+                   if seq > p["born"] and seq - p["born"] >= p["delay"] and ll[k] <= p["agg"] <= lh[k]]
+        if touched:
+            ids = {id(p) for p in touched}
+            self.pending = [p for p in self.pending if id(p) not in ids]
+            for p in touched:
+                p["agg_touched"] = True
+                self.active.append(p)
+                self.events.append(("aggressive", p["id"], p["agg"], t))
+                self.tree.append(("ltf_agg_touch", p["id"], t))
+        # 3. new OCLs on this bar (cooldown below the last invalidated low)
+        found = P.ltf_patterns(ltf, k)
+        formed = [o for o in found if self.prev_low is None or o["key_level"] < self.prev_low]
+        if k == n_l and len(formed) < len(found):
+            F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the cooldown below prev_low
+            F.unique_hit("ltf_duplicate_or_cooldown_blocked", f"{t}|{len(found) - len(formed)}")
+        for o in formed:
+            s = o["start"]
+            cand = {"id": f"{ltf.index[k]}|{o['break']}", "born": seq,
+                    "delay": max(1, int(o["touch_from"]) - k), "agg": o["key_level"],
+                    "cons": o["conservative"], "low": float(min(ll[s: s + o["pattern_len"]])),
+                    "agg_touched": False, "cons_touched": False}
+            self.pending.append(cand)
+            self.tree.append(("ltf_ocl", cand["id"], t))
+        if formed:
+            self.prev_low = None
 
 
 # Kept runs, most recent last. The key is the setup's own inputs (its HTF key time and low, and the two invalidation
