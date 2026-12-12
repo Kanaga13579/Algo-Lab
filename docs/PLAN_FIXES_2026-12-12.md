@@ -62,3 +62,25 @@ Written before the code changes, as CLAUDE.md asks. Status is updated as each st
 - [x] Validation fingerprint covers `window_bars` and `entry_gate` (both change trades).
 - Tests: 2140 passed, 4 skipped (full suite, replay test run separately: passed unchanged).
 - Not done: the dry-run speed (per-cycle full rebuild, per-call config reads, fresh MT5 session each cycle).
+
+## Round 3 (requested): count per event, LTF incremental, dry-run fixes
+
+- [x] Count per event: the funnel's gate and sub-stage counts are now distinct events (each event counted once,
+  keyed by its touch time, sweep key, LTF OCL id or order key). The per-bar counts are kept under `per_bar`.
+  Example: the synthetic run had 2831 per-bar MTF hits for 52 distinct MTF setups.
+- [x] LTF incremental: each LTF loop is kept per setup (key: the setup's HTF key time and low, and the invalidation
+  times) and advanced one bar at a time. Each bar is processed once. A kept run survives a sliding window; a fresh
+  run over the full history gives the same events (tests/test_ltf_incremental.py). The old single-call loop and
+  the new fresh loop agree on 40 random cases (365 events, 0 mismatches).
+  - Semantics change: the LTF state now covers the time since the setup started, not the last `count` bars.
+    Results change when a window slides. The replay pin is unchanged on the sample.
+  - Restart: the kept state is in memory. After a restart the loop starts from the current window, so results can
+    differ from a process that never restarted. Persisting the run state is the next step.
+- [x] Dry run:
+  - Stage timers and per-call broker counts go into framework_last_cycle.json (`timing_ms`, `mt5`).
+  - One terminal connection is kept for the whole loop; a failed cycle closes it, so the next cycle reconnects.
+  - The symbol is selected once per session, and the broker offset is reused within a session (1 h).
+  - Measured and not changed: config reads cost about 21 us per call, and the fingerprint about 3 ms per cycle
+    (the first-call figure of 57 ms included the import). Skipping unchanged state writes was tried and reverted:
+    it broke the documented rule that live writes always happen, and the saving is small.
+- Tests: 2148 passed, 4 skipped (full suite). The replay pin passes unchanged.
