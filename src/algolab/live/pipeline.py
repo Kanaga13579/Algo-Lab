@@ -103,7 +103,16 @@ async def framework_cycle() -> dict:
 
 
 CYCLE_CHECK_SECONDS = 5   # how often the pause checks the kill switch and automation flag
-DEFAULT_PAUSE_SECONDS = 300
+DEFAULT_PAUSE_SECONDS = 300      # used only when config/framework.json cannot be read
+
+
+def default_pause_seconds() -> float:
+    """Seconds between cycles in --loop mode: the framework's cycle_interval_minutes (audit 2026-12-12). A loop
+    that paused for 5 minutes on an M1 framework would see one bar in five. Falls back to 300 s if unreadable."""
+    try:
+        return float(load_config()["cycle_interval_minutes"]) * 60.0
+    except (OSError, KeyError, ValueError, TypeError):
+        return float(DEFAULT_PAUSE_SECONDS)
 
 
 def run_once() -> int:
@@ -174,13 +183,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="algolab.live.pipeline")
     ap.add_argument("--loop", action="store_true",
                     help="run cycles until nothing needs one (the dashboard's Start)")
-    ap.add_argument("--pause", type=float, default=DEFAULT_PAUSE_SECONDS,
-                    help="seconds between cycles in --loop mode")
+    ap.add_argument("--pause", type=float, default=None,
+                    help="seconds between cycles in --loop mode (default: framework cycle_interval_minutes)")
     ap.add_argument("--framework", action="store_true",
                     help="accepted for the scheduled tasks (install_windows.ps1); one framework cycle is the default")
     args = ap.parse_args(argv)
     if args.loop:
-        return run_loop(args.pause)
+        return run_loop(args.pause if args.pause is not None else default_pause_seconds())
     if not automation.is_enabled() and not positions_may_be_open():
         # Off and nothing open: no lock, no MT5, nothing. With a position open the cycle runs to manage it.
         log.info("automation is off and no position is open: the live cycle does not run")
