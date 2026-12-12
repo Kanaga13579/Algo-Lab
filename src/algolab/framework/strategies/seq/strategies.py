@@ -18,6 +18,7 @@ from algolab.framework.strategies.indicators.hm import hm_direction_cached
 from algolab.framework.strategies.multi import MultiTimeframeStrategy, closed
 from algolab.framework.strategies.ladder.book import LotSpec
 from algolab.framework.strategies.seq import funnel as F
+from algolab.framework.strategies.seq import sequence as Q
 from algolab.framework.strategies.seq.cycle import mtf_cons_touch_time, mtf_touch
 from algolab.framework.strategies.seq.ladder_feed import newest_orders
 from algolab.framework.strategies.seq.stops import broker_stop
@@ -82,6 +83,10 @@ class SeqStrategy(MultiTimeframeStrategy):
         """One BUY per order the ladder places on the newest closed LTF bar. Empty list = nothing (fail closed).
         The broker stop is the HTF L (plan 6.5); the lots come from the ladder book."""
         lc = self.ladder
+        if self.kind in Q.FAIL_KINDS:
+            # Audit 2026-12-12: the fail-type setups (sequence.FAIL_KINDS) are not long setups, and this path only
+            # builds BUY orders. Until a SELL path is written and validated, they place nothing (fail closed).
+            return []
         got = mtf_touch(self.kind, mtf)
         if got is None:
             F.block("no_mtf_setup")
