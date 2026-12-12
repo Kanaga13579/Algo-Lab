@@ -33,8 +33,8 @@ from typing import Dict, Optional, Tuple
 
 AGGRESSIVE_COUNT = 3        # MTF level: 3 aggressive OCLs, then 2 conservative (owner rule 2026-12-12)
 CONSERVATIVE_COUNT = 2
-HTF_AGGRESSIVE_COUNT = 1    # HTF level (an LTF OCL's budget): 1 aggressive OCL, then the conservative level
-HTF_CONSERVATIVE_COUNT = 1
+HTF_AGGRESSIVE_COUNT = 3    # HTF level: 3 aggressive LTF OCLs, then 2 conservative LTF OCLs (owner, 2026-12-12)
+HTF_CONSERVATIVE_COUNT = 2
 SHARE_MIN = 0.30           # known difference: config/risk.json bounds are 50 to 80 (see docs/IMPLEMENTATION_PHASES_LADDER_POOL.md)
 SHARE_MAX = 0.80
 DEFAULT_AGGRESSIVE_SHARE = 0.60
@@ -106,7 +106,7 @@ class SlotGate:
     """Budget of one level: an aggressive part split into `aggressive_count` OCL slots, and a conservative part split
     into `conservative_count` slots. Audit 2026-12-12 (owner rule):
       - MTF level: 3 aggressive OCLs, then 2 conservative OCLs.
-      - HTF level (an LTF OCL's budget): 1 aggressive OCL, then the conservative level (1 slot).
+      - HTF level (its LTF OCLs): 3 aggressive LTF OCLs, then 2 conservative LTF OCLs.
     An aggressive slot that is not filled by the time of the conservative touch is moved to the first conservative
     OCL. Every conservative OCL has the same conservative slot; only the first one also carries that unused
     aggressive budget. Nothing is created: the parts add up to the parent exactly.

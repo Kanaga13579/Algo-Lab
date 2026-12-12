@@ -47,18 +47,29 @@ def test_no_touch_means_no_conservative_draw_and_the_aggressive_stays_waiting():
     assert not any(x.stage == T.CONSERVATIVE for x in out)
 
 
-def test_htf_level_one_aggressive_then_the_conservative_takes_the_rest():
+def test_htf_level_three_aggressive_then_two_conservative_ltf_ocls():
+    # HTF OCL "A" drew one MTF aggressive slot (MTF_AGG); its LTF OCLs split that budget 3 aggressive + 2 conservative.
+    # Two aggressive LTF OCLs form before the touch, so one aggressive slot is unused and moves to the first conservative.
+    out = T.plan([("htf_ocl", "A", "M", 1),
+                  ("ltf_ocl", "x", "A", 2), ("ltf_ocl", "y", "A", 3),
+                  ("htf_cons_touch", "A", 4),
+                  ("ltf_ocl", "z", "A", 5), ("ltf_ocl", "v", "A", 6), ("ltf_ocl", "u", "A", 7)], P, SHARE)
+    by = {d.event[1]: d for d in out if d.event[0] == "ltf_ocl"}
+    htf_budget = MTF_AGG
+    agg = htf_budget * SHARE / 3
+    cons = htf_budget * (1 - SHARE) / 2
+    for name in ("x", "y"):
+        assert by[name].stage == T.AGGRESSIVE and by[name].fraction == pytest.approx(agg)
+    assert by["z"].stage == T.CONSERVATIVE
+    assert by["z"].fraction == pytest.approx(cons + agg)         # first conservative: its slot + 1 unused aggressive
+    assert by["v"].fraction == pytest.approx(cons)               # second conservative: its own slot
+    assert by["u"].refused == "htf_slots_used_or_not_armed"      # a third conservative is refused
+
+
+def test_htf_level_refuses_a_fourth_aggressive_ltf_ocl():
     out = T.plan([("htf_ocl", "A", "M", 1), ("ltf_ocl", "x", "A", 2), ("ltf_ocl", "y", "A", 3),
-                  ("htf_cons_touch", "A", 4), ("ltf_ocl", "z", "A", 5)], P, SHARE)
-    x = next(d for d in out if d.event[1] == "x")
-    y = next(d for d in out if d.event[1] == "y")
-    z = next(d for d in out if d.event[1] == "z")
-    assert x.stage == T.AGGRESSIVE and x.refused is None
-    assert y.refused == "htf_slots_used_or_not_armed"          # only 1 aggressive at the HTF level
-    assert z.stage == T.CONSERVATIVE and z.refused is None
-    htf_budget = MTF_AGG                                       # HTF OCL "A" drew one MTF aggressive slot
-    assert x.fraction == pytest.approx(htf_budget * SHARE)
-    assert z.fraction == pytest.approx(htf_budget * (1 - SHARE))   # its aggressive slot was filled: nothing unused
+                  ("ltf_ocl", "w", "A", 4), ("ltf_ocl", "q", "A", 5)], P, SHARE)
+    assert out[-1].refused == "htf_slots_used_or_not_armed"
 
 
 def test_ltf_entries_one_aggressive_then_conservative_and_unused_share_moves():

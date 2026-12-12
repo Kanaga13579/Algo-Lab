@@ -24,7 +24,8 @@ GATES = ("bars_evaluated", "mtf_setup_ok", "mtf_hm_ok", "htf_sweep_ok", "ltf_tri
 SUBSTAGES = ("htf_swing_found", "mtf_conservative_touch", "mtf_conservative_touch_htf_ocl", "ltf_window_checked",
              "ltf_pattern_found", "ltf_duplicate_or_cooldown_blocked", "ltf_aggressive_trigger", "ltf_level_touched",
              "ltf_pending_invalidated",
-             "htf_aggressive_ocl_1", "htf_conservative_ocl_1",
+             "htf_aggressive_ocl_1", "htf_aggressive_ocl_2", "htf_aggressive_ocl_3",
+             "htf_conservative_ocl_1", "htf_conservative_ocl_2",
              "aggressive_target_hit", "conservative_trailed_target_hit", "stopout_htf_ocl")
 
 _ACTIVE: Optional["Funnel"] = None

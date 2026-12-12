@@ -118,19 +118,20 @@ def test_sell_fail_bottom_voided_by_a_red_confirm_is_not_a_candidate():
 
 def test_ocl_ordinals_follow_the_ladder_tree_numbering():
     from algolab.framework.strategies.ladder import tree as T
-    # Owner rule (2026-12-12): under one HTF OCL, 1 aggressive LTF OCL, then the conservative level (1 slot).
-    # a takes the aggressive slot; b and c are refused (aggressive full, waiting); d takes the conservative slot.
+    # Owner rule (2026-12-12): under one HTF OCL, 3 aggressive LTF OCLs, then 2 conservative (after the touch).
+    # a, b, c take the aggressive slots; d, e the conservative slots; f is refused.
     ev = [("htf_ocl", "H1"), ("ltf_ocl", "a"), ("ltf_ocl", "b"), ("ltf_ocl", "c"),
-          ("htf_cons_touch",), ("ltf_ocl", "d"), ("ltf_ocl", "e")]
+          ("htf_cons_touch",), ("ltf_ocl", "d"), ("ltf_ocl", "e"), ("ltf_ocl", "f")]
     plan = T.plan(ev, 2.5)
-    expected = {"a": "htf_aggressive_ocl_1", "d": "htf_conservative_ocl_1"}
+    expected = {"a": "htf_aggressive_ocl_1", "c": "htf_aggressive_ocl_3",
+                "d": "htf_conservative_ocl_1", "e": "htf_conservative_ocl_2"}
     for newest, name in expected.items():
         with F.collect() as f:
             LF._count_ocl_ordinals(plan, newest)              # counted only on the newest bar
         s = f.as_dict()["substages"]
         assert s[name] == 1 and sum(s.values()) == 1, newest
     with F.collect() as f:
-        LF._count_ocl_ordinals(plan, "e")                     # second conservative: refused, nothing counted
+        LF._count_ocl_ordinals(plan, "f")                     # refused: nothing counted
     assert sum(f.as_dict()["substages"].values()) == 0
 
 
