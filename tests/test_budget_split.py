@@ -101,3 +101,11 @@ def test_ratio_outside_the_owner_bounds_is_refused_not_clamped():
         T.tree_budgets(P, 0.95)
     with pytest.raises(ValueError):
         T.tree_budgets(P, 0.2)
+
+
+def test_touch_with_no_aggressive_ocl_draws_exactly_the_allocation_over_the_two_conservative_ocls():
+    out = T.plan([("mtf_cons_touch", "M", 1), ("htf_ocl", "A", "M", 2), ("htf_ocl", "B", "M", 3),
+                  ("htf_ocl", "C", "M", 4)], P, SHARE)
+    drawn = [d.fraction for d in out if d.event[0] == "htf_ocl" and d.refused is None]
+    assert len(drawn) == 2                              # the two conservative OCLs; the third is refused
+    assert sum(drawn) == pytest.approx(P / 100)         # the whole allocation, pooled to conservative

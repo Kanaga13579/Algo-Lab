@@ -239,10 +239,15 @@ def test_case6_mtf_no_touch_forfeits_the_mtf_unused_budget_and_grants_nothing_be
     assert all(d.refused == "mtf_slots_used_or_not_armed" for d in out[3:])
 
 
-def test_touch_before_the_first_ocl_of_a_level_is_refused():
+def test_touch_before_any_ocl_pools_the_whole_aggressive_budget_to_conservative():
+    # Owner rule (2026-12-12): no aggressive OCL is needed first. A touch with none formed pools the whole aggressive
+    # budget, and the first conservative OCL takes it with its own conservative slot.
     out = T.plan([("mtf_cons_touch",), ("htf_cons_touch",), ("htf_ocl", "H1")], 2.5)
-    assert out[0].refused == "not_waiting" and out[1].refused == "no_open_htf_ocl"
-    assert out[2].stage == AGG
+    assert out[0].refused is None                      # accepted at the MTF level, with nothing formed
+    assert out[2].stage == CONS and out[2].refused is None
+    share = T.DEFAULT_AGGRESSIVE_SHARE
+    parent = 0.025 * 1.0                               # the first HTF OCL draws from the allocation
+    assert out[2].fraction == pytest.approx(parent * (1 - share) / 2 + parent * share)
 
 
 # ---- conservation and statelessness ----

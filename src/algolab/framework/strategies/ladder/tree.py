@@ -146,9 +146,10 @@ class SlotGate:
         return not self.touched and self.aggressive_used >= self.aggressive_count
 
     def on_conservative_touch(self) -> bool:
-        """Ends the aggressive phase. Accepted once per level, after its first OCL. Moves the unused aggressive
-        slots to the carry for the first conservative OCL. Returns True when accepted."""
-        if self.touched or self.aggressive_used == 0:
+        """Ends the aggressive phase. Accepted once per level, whether or not any aggressive OCL formed (owner, 2026-12-12:
+        if none formed, the whole aggressive budget pools into the conservative side). The unused aggressive slots
+        move to the carry for the first conservative OCL. Returns True when accepted."""
+        if self.touched:
             return False
         self.touched = True
         self.carry = max(0, self.aggressive_count - self.aggressive_used) * self.aggressive_slot
