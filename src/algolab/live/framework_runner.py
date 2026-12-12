@@ -480,7 +480,13 @@ def build_bot(ad, p: dict, symbols: list[str], equity: float, cfg: dict, account
         write_json(SEEN_STATE, {"keys": keys[-SEEN_KEEP:]})
 
     bot.on_fill = on_fill
+    def on_unseen(key: str) -> None:
+        """Removes a key after a transient refusal (audit 2026-12-12), so the setup may be offered again."""
+        keys = [k for k in read_json(SEEN_STATE, {}, strict=True).get("keys", []) if k != key]
+        write_json(SEEN_STATE, {"keys": keys[-SEEN_KEEP:]})
+
     bot.on_seen = on_seen
+    bot.on_unseen = on_unseen
     bot.seen = set(read_json(SEEN_STATE, {}, strict=True).get("keys", []))
 
     async def notify(rec: dict) -> None:
@@ -536,6 +542,7 @@ def build_bot(ad, p: dict, symbols: list[str], equity: float, cfg: dict, account
             else:
                 obj = cls(ForexSymbol(s), strategy_tf, **params)
             if isinstance(obj, SeqStrategy):
+                apply_window_bars(obj, cfg)           # the same window for live and replay (both build here)
                 if personal is None:
                     log.error("[%s] %s not run: personal settings invalid (fail closed)", s, obj.name)
                     continue
@@ -555,6 +562,19 @@ def build_bot(ad, p: dict, symbols: list[str], equity: float, cfg: dict, account
                 obj.restore(saved[_key(obj.name, s)])
             bot.add(obj)
     return bot, objs
+
+
+def apply_window_bars(obj, cfg: dict) -> None:
+    """Sets the bars each candle request reads for a seq_* strategy from config/framework.json `window_bars`.
+    Live and the replay both build their strategies here, so they always read the same window (audit 2026-12-12).
+    Without the key the strategy keeps its own default (300)."""
+    window = cfg.get("window_bars")
+    if window is None:
+        return
+    window = int(window)
+    if window < 50:
+        raise ValueError(f"window_bars must be at least 50 bars, got {window}")
+    obj.count = window
 
 
 def _strategy_obj(objs: dict, strategy: str, symbol: str, entry_index: int | None):
@@ -670,6 +690,8 @@ async def run_framework(ad, p: dict, symbols: list[str], equity: float, now: dat
     groupstore.save(write_json, group_book)
     if guard is not None:
         write_json(PROP_STATE, {**guard.state_dict(), "profile": guard.s.profile})
+    window = int((cfg.get("entry_gate") or {}).get("window", 60))
     return {"results": results, "events": events, "orphans": orphans,
+            "expectancy": journal.expectancy_stats(limit=window),
             "entries_blocked": None if allow_entries else entry_block_reason,
             "prop": guard.summary() if guard is not None else None}

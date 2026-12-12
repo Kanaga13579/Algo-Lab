@@ -26,6 +26,18 @@ from algolab.framework.symbol import CandleCache
 
 log = logging.getLogger("algolab.bot")
 REQUIRED_ORDER_KEYS = ("lots", "sl", "tp")
+# Refusals that can clear on a later cycle (spread, slots, margin, prop and session gates, the entry gate, an
+# unmanaged position). A setup refused for one of these is released, so a later cycle may offer it again while
+# it is still in the catch-up window (audit 2026-12-12). Any other refusal, every error and every dry run is final.
+TRANSIENT_REFUSALS = (
+    "spread too wide", "max open positions", "open positions unknown", "margin ", "entry gate", "warm-up",
+    "prop", "session", "outside the session", "buffer room", "per-symbol risk cap", "max_open_lots",
+    "open risk", "order risk", "order has no lots", "unmanaged", "daily loss",
+)
+
+
+def is_transient(why: str) -> bool:
+    return any(str(why).startswith(p) for p in TRANSIENT_REFUSALS)
 
 
 async def _maybe_await(value):
@@ -46,6 +58,7 @@ class Bot:
     on_fill: Callable[[dict], Any] | None = None    # called right after a real fill; may be async
     entry_executor: Callable[[dict], Any] | None = None   # plan 6.10: places the entry (peg); None = market
     on_seen: Callable[[str], Any] | None = None     # persists a signal key before its order; may be async
+    on_unseen: Callable[[str], Any] | None = None   # removes a key again after a transient refusal; may be async
     seen: set = field(default_factory=set, repr=False)
     group_factory: Callable[[dict], PositionGroup | None] | None = None   # rec -> the MTF cycle's group, or None
     groups: dict = field(default_factory=dict, repr=False)               # group_id -> PositionGroup
@@ -115,6 +128,18 @@ class Bot:
             log.critical("fill %s not added to its group: %s", res.get("ticket"), e)
             filled["group_error"] = f"{type(e).__name__}: {e}"
         return filled
+
+    async def _release(self, keys: list[str]) -> None:
+        """Forget keys after a transient refusal. A key that cannot be removed from the store stays marked (fail closed)."""
+        self.seen.difference_update(keys)
+        if self.on_unseen:
+            for k in keys:
+                try:
+                    await _maybe_await(self.on_unseen(k))
+                except Exception as e:
+                    log.error("could not release signal key %s: %s (kept marked)", k, e)
+                    self.seen.update(keys)
+                    return
 
     async def place_remainder(self, rec: dict) -> dict:
         """Plan 6.10 top-up: the unplaced rest of an entry from an earlier cycle. The same gates and entry
@@ -200,14 +225,17 @@ class Bot:
                 if not one:
                     continue
                 bar = str(df.index[-2]) if len(df) >= 2 else str(df.index[-1])
-                key = f"{s.name}|{s.symbol.name}|{one['side']}|{bar}"
-                if one.get("order_key"):                # ladder orders: one key per order on the same bar
-                    key += f"|{one['order_key']}"
+                if one.get("order_key"):
+                    # Audit 2026-12-12: a ladder order's identity is its own key (its OCL and price), not the bar it was
+                    # seen on. The same order offered again on a later cycle (catch-up) is then not traded twice.
+                    key = f"{s.name}|{s.symbol.name}|{one['side']}|{one['order_key']}"
+                else:
+                    key = f"{s.name}|{s.symbol.name}|{one['side']}|{bar}"
                 # One setup, one order: two strategies on the same symbol, side and bar (and, for a ladder child,
                 # the same order_key) are the same trade. Found by the e2e replay: seq_ocl_sell_fail_top and
                 # _bottom both fired. Distinct ladder children of one strategy have distinct order_keys.
-                setup = f"setup|{s.symbol.name}|{one['side']}|{bar}" + (
-                    f"|{one['order_key']}" if one.get("order_key") else "")
+                setup = (f"setup|{s.symbol.name}|{one['side']}|{one['order_key']}" if one.get("order_key")
+                         else f"setup|{s.symbol.name}|{one['side']}|{bar}")
                 if key in self.seen:
                     continue
                 if setup and setup in self.seen:
@@ -230,6 +258,9 @@ class Bot:
                 rec = {"strategy": s.name, "symbol": s.symbol.name, "bar": bar, "entry_index": entry_index, **one}
                 try:
                     rec = await self._place(rec)
+                    if (rec.get("executed") is False and "error" not in rec
+                            and is_transient(rec.get("why", ""))):
+                        await self._release(keys)       # may clear later: the setup can be offered again
                 except Exception as e:                  # an order error must not stop the other signals
                     log.error("order for %s failed: %s", key, e)
                     rec = {"strategy": s.name, "symbol": s.symbol.name, "bar": bar, "entry_index": entry_index, **one,
