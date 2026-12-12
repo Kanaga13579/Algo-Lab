@@ -60,3 +60,10 @@ Validate each mode separately. A result for one does not cover the other.
 - Floor rule at every level: a new OCL forms below the low of the latest invalidated OCL of the same level, until the next invalidation.
 - The planner (`ladder/tree.py` `plan`) keeps one budget gate per MTF setup and per HTF OCL. The MTF setups of one evaluation share the allocation equally.
 - Events carry their parent ids: `htf_ocl` (id, mtf, t), `ltf_ocl` (id, htf, t), `mtf_cons_touch` (mtf, t), `htf_cons_touch` (htf, t), `htf_invalidated` (htf, t). The older shapes without ids still mean one MTF and the latest HTF.
+
+## Budget split and one-at-a-time rules (owner, 2026-12-12, round 6)
+- MTF level: 3 aggressive OCL slots, then 2 conservative slots. Unused aggressive slots move to the first conservative OCL.
+- HTF level (an LTF OCL's budget): 1 aggressive OCL slot, then the conservative level.
+- LTF entries: 1 aggressive, then conservative. An unfilled aggressive share moves to the conservative entry.
+- One HTF OCL live at a time per MTF setup; the next forms below the invalidated low. One LTF OCL open at a time (pending or live); the next forms below its invalidated low. The LTF stop is the HTF invalidation.
+- The ratio is `aggressive_share_pct` in `config/risk.json` (50-80), used at every level.

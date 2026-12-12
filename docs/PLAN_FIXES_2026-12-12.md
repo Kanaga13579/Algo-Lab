@@ -144,3 +144,30 @@ Tests: 2297 passed, 4 skipped. Replay pin unchanged.
   1. Equal split of the allocation across live MTF setups (alternative: weight by recency).
   2. An LTF OCL that forms under two live HTF OCLs belongs to the older one.
 - Tests: 2875 passed, 4 skipped (full suite, final).
+
+## Round 6 (owner rules): budget split, LTF as HTF, one HTF live, stop at HTF invalidation
+
+Budget split (`ladder/tree.py` `SlotGate`):
+- The aggressive / conservative ratio is an input: `aggressive_share_pct` in `config/risk.json` (60, owner bounds
+  50-80), applied at every level. Values outside the bounds are refused, not clamped.
+- MTF level: the aggressive part is split into 3 OCL slots; the conservative part into 2 OCL slots.
+- HTF level (an LTF OCL's budget): 1 aggressive OCL, then the conservative level (1 slot).
+- A conservative touch needs at least one aggressive OCL first. The unused aggressive slots move to the FIRST
+  conservative OCL. Every conservative OCL has the same conservative slot.
+- LTF entries: 1 aggressive entry (share of the LTF budget), then the conservative entry (the rest). If the
+  aggressive entry never filled, its share moves to the conservative entry.
+- The parts add up to the parent exactly. The tests that encoded the pool (draw until empty) were replaced.
+
+Cycle (`seq/cycle.py`):
+- HTF: one HTF OCL live at a time per MTF setup. It is live until its own invalidation. The next HTF OCL forms after
+  that and below the invalidated low (the floor).
+- LTF: one LTF OCL open at a time (pending or live). Its stop is the HTF invalidation, not its own. Its own
+  invalidation ends its entries. The next LTF OCL forms below the invalidated LTF low (the floor, kept until the next
+  invalidation). OCLs pending at an invalidation are dropped.
+- MTF setups stay live until their own invalidation (unchanged). Each MTF setup id now carries its end bar, so two
+  setups that touch on the same bar stay apart.
+
+Tests: 2875 passed, 4 skipped. Replaced the pool-era tests (test_ladder case1-3, 5-7, share 0.8) with
+`tests/test_budget_split.py`. Concurrency tests now assert one live OCL at a time.
+Not verified: the replay pin still passes, but the synthetic sample places no orders, so it does not exercise the
+budget split. Validate on real data.
