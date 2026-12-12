@@ -23,7 +23,9 @@
         "mtf": "M15",
         "ltf": "M1",
         "atr_period": 14,
-        "sizing_stop_buffer_pct": 0.22793383853043725
+        "sizing_stop_buffer_pct": 0.22793383853043725,
+        "catch_up_bars": 3,
+        "catch_up_max_atr": 0.5
       }
     },
     {
@@ -34,7 +36,9 @@
         "mtf": "M15",
         "ltf": "M1",
         "atr_period": 14,
-        "sizing_stop_buffer_pct": 0.05
+        "sizing_stop_buffer_pct": 0.05,
+        "catch_up_bars": 3,
+        "catch_up_max_atr": 0.5
       }
     },
     {
@@ -45,7 +49,9 @@
         "mtf": "M15",
         "ltf": "M1",
         "atr_period": 14,
-        "sizing_stop_buffer_pct": 0.05
+        "sizing_stop_buffer_pct": 0.05,
+        "catch_up_bars": 3,
+        "catch_up_max_atr": 0.5
       }
     },
     {
@@ -56,7 +62,9 @@
         "mtf": "M15",
         "ltf": "M1",
         "atr_period": 14,
-        "sizing_stop_buffer_pct": 0.05
+        "sizing_stop_buffer_pct": 0.05,
+        "catch_up_bars": 3,
+        "catch_up_max_atr": 0.5
       }
     },
     {
@@ -67,16 +75,21 @@
         "mtf": "M15",
         "ltf": "M1",
         "atr_period": 14,
-        "sizing_stop_buffer_pct": 0.05
+        "sizing_stop_buffer_pct": 0.05,
+        "catch_up_bars": 3,
+        "catch_up_max_atr": 0.5
       }
     }
   ],
   "entry_gate": {
     "enabled": true,
+    "mode": "expectancy",
     "min_trades": 30,
     "warmup_entries": 30,
     "window": 60,
+    "min_expectancy_r": 0.0,
     "min_lower_bound": 0.25
   },
-  "max_margin_use": 0.5
+  "max_margin_use": 0.5,
+  "window_bars": 300
 }

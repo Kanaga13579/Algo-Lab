@@ -53,7 +53,8 @@ def _fingerprint_payload(item: bool) -> dict:
     Trading parameters, costs and shared settings are in both."""
     fw = json.loads(FRAMEWORK_CONFIG.read_text())
     fw_top = {k: fw.get(k) for k in ("enabled", "timeframe", "max_open", "risk_per_trade",
-                                     "max_lots", "max_spread_atr", "max_margin_use", "magic")}
+                                     "max_lots", "max_spread_atr", "max_margin_use", "magic",
+                                     "window_bars", "entry_gate")}     # the window and the entry gate change trades
     if item:
         # The timeframe set is fingerprinted once, per item, in scope.item_fingerprint. Keeping the top-level timeframe
         # here would make every record stale the moment a set is activated.
