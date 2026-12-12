@@ -186,3 +186,11 @@ Open point for the owner: an LTF OCL draws its HTF budget slot when it forms. If
 slot is used up and not returned. A rule that returns it would change the budget design. Not changed here.
 
 Tests: 2876 passed, 4 skipped.
+
+## Round 8 (owner rule): no aggressive OCL is needed before a conservative touch
+
+- A conservative touch is accepted at any level even if no aggressive OCL has formed. The whole aggressive budget
+  then pools into the conservative side: the first conservative OCL takes its slot plus the pooled aggressive budget.
+- Example (MTF level, 2.5 % allocation, 60/40): a touch with nothing formed, then two HTF OCLs. The first takes
+  0.005 + 0.015 = 0.020; the second takes 0.005. Total 0.025.
+- Tests: 2877 passed, 4 skipped.
