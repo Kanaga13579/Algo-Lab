@@ -34,11 +34,13 @@ class Funnel:
     def __init__(self) -> None:
         self.gates: Counter = Counter()
         self.blocks: Counter = Counter()
+        self.unique: dict = {}            # gate -> set of distinct event keys (audit 2026-12-12: per-bar vs per-event)
 
     def as_dict(self) -> dict:
         """Plain ints, so the result can be saved as JSON. Every gate and sub-stage is present, zero when never reached."""
         return {"gates": {g: int(self.gates.get(g, 0)) for g in GATES},
                 "substages": {s: int(self.gates.get(s, 0)) for s in SUBSTAGES},
+                "distinct": {g: len(v) for g, v in sorted(self.unique.items())},
                 "blocks": dict(sorted(self.blocks.items()))}
 
 
@@ -50,6 +52,13 @@ def active() -> bool:
 def hit(gate: str, n: int = 1) -> None:
     if _ACTIVE is not None:
         _ACTIVE.gates[gate] += n
+
+
+def unique_hit(gate: str, key) -> None:
+    """Counts one DISTINCT event per gate. A gate counted per bar (hit) repeats the same event on every bar it
+    stays true; this counts it once, under its own key (for example the MTF touch time or the LTF OCL id)."""
+    if _ACTIVE is not None:
+        _ACTIVE.unique.setdefault(gate, set()).add(str(key))
 
 
 def block(reason: str) -> None:

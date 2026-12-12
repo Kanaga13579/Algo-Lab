@@ -36,11 +36,15 @@ def _count_substages(tree_events: list, newest) -> None:
         elif t == newest:
             if name == "ltf_ocl":
                 F.hit("ltf_pattern_found")
+                F.unique_hit("ltf_pattern_found", e[1])          # distinct LTF patterns: keyed by their id
             elif name == "ltf_agg_touch":
                 F.hit("ltf_aggressive_trigger")
                 F.hit("ltf_level_touched")
+                F.unique_hit("ltf_aggressive_trigger", e[1])
+                F.unique_hit("ltf_level_touched", e[1])
             elif name == "ltf_cons_touch":
                 F.hit("ltf_level_touched")
+                F.unique_hit("ltf_level_touched", e[1])
     if cons_touched:
         F.hit("mtf_conservative_touch_htf_ocl")       # reached here, so the HTF sweep is confirmed too
 
@@ -100,6 +104,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
         F.block("no_htf_cycle")
         return []
     F.hit("htf_sweep_ok")
+    F.unique_hit("htf_sweep_ok", ev.cycles[0].htf_key_time)   # distinct HTF sweeps: keyed by their HTF key touch
     if equity is None or equity <= 0:
         F.block("no_equity")
         return []

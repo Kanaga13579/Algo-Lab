@@ -95,6 +95,7 @@ class SeqStrategy(MultiTimeframeStrategy):
             F.block("no_mtf_setup")
             return []
         F.hit("mtf_setup_ok")
+        F.unique_hit("mtf_setup_ok", got[0])          # distinct MTF setups: keyed by their touch time
         cons_t = mtf_cons_touch_time(self.kind, mtf, got[0], got[1]) if F.active() else None
         if cons_t is not None and cons_t <= ltf.index[-1]:
             F.hit("mtf_conservative_touch")           # the MTF conservative level touched (before HTF/HM gates)
