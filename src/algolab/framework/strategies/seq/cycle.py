@@ -160,41 +160,6 @@ def htf_low_of(htf: pd.DataFrame, m: int, ocl: dict) -> float:
     return float(min(hl[_ocl_start(m, ocl): m + 1]))
 
 
-def htf_cycles(htf: pd.DataFrame, start_time) -> list:
-    """Every HTF OCL that forms at or after start_time and whose key is touched after it forms (audit 2026-12-12).
-    Each stays live until its own close below its low. A new OCL must form below the low of the latest HTF OCL that
-    was invalidated before it formed (the floor). Nothing is lost while another OCL is still live.
-    Returns dicts with: m, ocl, hp (touch index), key_time, low, inval (or None), cons_t (or None)."""
-    _, hh, hl, _ = _arrays(htf)
-    first = max(3, int(htf.index.searchsorted(start_time, side="left")))
-    out: list = []
-    invalidated: list = []                              # (inval_time, low) of the OCLs accepted so far
-    for m in range(first, len(htf)):
-        o = P.ocl_rrg(htf, m)
-        if o is None:
-            continue
-        t_m = htf.index[m]
-        floor = None
-        latest = None
-        for inv_t, lo in invalidated:
-            if inv_t is not None and inv_t <= t_m and (latest is None or inv_t > latest):
-                latest, floor = inv_t, lo
-        key = o["key_level"]
-        if floor is not None and not (key < floor):
-            continue
-        hit = np.flatnonzero((hl[m + 1:] <= key) & (key <= hh[m + 1:]))
-        if not hit.size:
-            continue                                    # formed, key not touched yet: a later OCL may still be touched
-        hp = m + 1 + int(hit[0])
-        low = htf_low_of(htf, m, o)
-        inval = htf_invalid_time(htf, hp, low)
-        cons_t = htf_cons_touch_time(htf, hp, o, inval)
-        out.append({"m": m, "ocl": o, "hp": hp, "key_time": htf.index[hp], "low": low,
-                    "inval": inval, "cons_t": cons_t})
-        invalidated.append((inval, low))
-    return out
-
-
 def htf_invalid_time(htf: pd.DataFrame, after_index: int, htf_low: float):
     hc = htf["close"].to_numpy(dtype=float)
     for p in range(after_index + 1, len(htf)):
@@ -277,48 +242,48 @@ class _LtfRun:
         self.last_t = ltf.index[n_l]
 
     def _step(self, ltf, k, n_l, t, lh, ll, lc) -> None:
-        """One bar. Audit 2026-12-12: several LTF OCLs are live at once. A touched OCL stays live until its own close
-        below its low (invalidation); a pending OCL waits for its aggressive level or dies below its low; a new OCL
-        forms on any bar, subject to the cooldown below the last invalidated low. Nothing forming while another is
-        live is lost."""
+        """One bar. Owner rule 2026-12-12: one LTF OCL is live at a time, as for the HTF. It is live from its
+        aggressive touch until its own close below its low. Then the next LTF OCL must form below that low (the
+        floor, kept until the next invalidation). Its stop is the HTF invalidation, not this one."""
         seq = self.seq
         if k == n_l:
             F.hit("ltf_window_checked")           # the loop reached the newest bar without an invalidation
             F.unique_hit("ltf_window_checked", self.after_time)
-        # 1. live (touched) OCLs: invalidation, and the conservative touch
-        still = []
-        for cur in self.active:
+        if self.active:
+            cur = self.active[0]
             if seq > cur["born"] and lc[k] < cur["low"]:
-                self.prev_low = cur["low"]
+                self.prev_low = cur["low"]        # the floor for the next LTF OCL
                 self.events.append(("invalidated", cur["id"], cur["low"], t))
                 self.tree.append(("ltf_invalidated", cur["id"], t))
-                continue
-            if cur["agg_touched"] and not cur["cons_touched"] and ll[k] <= cur["cons"] <= lh[k]:
-                self.events.append(("conservative", cur["id"], cur["cons"], t))
-                self.tree.append(("ltf_cons_touch", cur["id"], t))
-                cur["cons_touched"] = True
-            still.append(cur)
-        self.active = still
-        # 2. pending OCLs: killed below their low before touching, or touched on this bar
+                self.active = []
+                self.pending = []                 # OCLs formed before this invalidation are not used
+                # falls through: this bar may form a new OCL below the floor
+            else:
+                if cur["agg_touched"] and not cur["cons_touched"] and ll[k] <= cur["cons"] <= lh[k]:
+                    self.events.append(("conservative", cur["id"], cur["cons"], t))
+                    self.tree.append(("ltf_cons_touch", cur["id"], t))
+                    cur["cons_touched"] = True
+                return
         dropped = [p for p in self.pending if seq > p["born"] and lc[k] < p["low"]]
         for p in dropped:                         # a pending pattern killed before touch
             F.unique_hit("ltf_pending_invalidated", p["id"])
         self.pending = [p for p in self.pending if not (seq > p["born"] and lc[k] < p["low"])]
-        touched = [p for p in self.pending
-                   if seq > p["born"] and seq - p["born"] >= p["delay"] and ll[k] <= p["agg"] <= lh[k]]
-        if touched:
-            ids = {id(p) for p in touched}
-            self.pending = [p for p in self.pending if id(p) not in ids]
-            for p in touched:
-                p["agg_touched"] = True
-                self.active.append(p)
-                self.events.append(("aggressive", p["id"], p["agg"], t))
-                self.tree.append(("ltf_agg_touch", p["id"], t))
-        # 3. new OCLs on this bar (cooldown below the last invalidated low)
-        found = P.ltf_patterns(ltf, k)
-        formed = [o for o in found if self.prev_low is None or o["key_level"] < self.prev_low]
+        chosen = next((p for p in self.pending
+                       if seq > p["born"] and seq - p["born"] >= p["delay"] and ll[k] <= p["agg"] <= lh[k]), None)
+        if chosen is not None:
+            self.active = [chosen]
+            chosen["agg_touched"] = True
+            self.pending = []
+            self.events.append(("aggressive", chosen["id"], chosen["agg"], t))
+            self.tree.append(("ltf_agg_touch", chosen["id"], t))
+            return
+        # One LTF OCL at a time, pending or live (owner rule 2026-12-12): its HTF budget is drawn when it forms, so a
+        # second OCL formed behind a pending one would find no slot left to touch with.
+        found = P.ltf_patterns(ltf, k) if not self.pending else []
+        floor = self.prev_low
+        formed = [o for o in found if floor is None or o["key_level"] < floor]
         if k == n_l and len(formed) < len(found):
-            F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the cooldown below prev_low
+            F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the floor
             F.unique_hit("ltf_duplicate_or_cooldown_blocked", f"{t}|{len(found) - len(formed)}")
         for o in formed:
             s = o["start"]
@@ -328,8 +293,6 @@ class _LtfRun:
                     "agg_touched": False, "cons_touched": False}
             self.pending.append(cand)
             self.tree.append(("ltf_ocl", cand["id"], t))
-        # The floor (prev_low, the low of the last invalidated OCL) is kept until the next invalidation, the same
-        # rule as an HTF OCL (audit 2026-12-12, item 6): a new LTF OCL must form below it.
 
 
 # Kept runs, most recent last. The key is the setup's own inputs (its HTF key time and low, and the two invalidation
@@ -452,7 +415,8 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
     setup_tree: List[Tuple] = []
     per_cycle: list = []                               # (Cycle, its LTF tree events with the HTF id, MTF inval)
     for touch_time, mtf_inval, _, end, level in setups:
-        mtf_id = f"mtf|{touch_time}"
+        # two setups can touch on the same bar: the setup's own end bar keeps their ids apart (audit 2026-12-12)
+        mtf_id = f"mtf|{touch_time}|{end}"
         if kind in NO_SWEEP_KINDS:
             start = touch_time
         else:
@@ -467,20 +431,33 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         cons = mtf_cons_touch_time(kind, mtf, touch_time, mtf_inval, end=end)
         if cons is not None:
             seg.append(("mtf_cons_touch", mtf_id, cons))
-        for c in htf_cycles(htf, start):
-            key_time = c["key_time"]
+        # One HTF OCL is live at a time (owner rule 2026-12-12). It is live until its own invalidation; the next HTF
+        # OCL must form after that and below the invalidated low (the floor).
+        floor = None
+        while True:
+            h = htf_stage(htf, start, floor)
+            if h is None:
+                break
+            m, ocl, hp = h
+            low = htf_low_of(htf, m, ocl)
+            key_time = htf.index[hp]
+            inval = htf_invalid_time(htf, hp, low)
             htf_id = f"{mtf_id}|{key_time}"
             seg.append(("htf_ocl", htf_id, mtf_id, key_time))
-            if c["cons_t"] is not None:
-                seg.append(("htf_cons_touch", htf_id, c["cons_t"]))
+            cons_t = htf_cons_touch_time(htf, hp, ocl, inval)
+            if cons_t is not None:
+                seg.append(("htf_cons_touch", htf_id, cons_t))
             ltf_tree: list = []
-            status, _, _, events = ltf_loop(ltf, key_time, c["low"], c["inval"], mtf_inval, ltf_tree)
-            if c["inval"] is not None:
-                seg.append(("htf_invalidated", htf_id, c["inval"]))
-            cyc = Cycle(status=status, htf_low=c["low"], htf_key_time=key_time, events=list(events),
+            status, _, _, events = ltf_loop(ltf, key_time, low, inval, mtf_inval, ltf_tree)
+            if inval is not None:
+                seg.append(("htf_invalidated", htf_id, inval))
+            cyc = Cycle(status=status, htf_low=low, htf_key_time=key_time, events=list(events),
                         mtf_id=mtf_id, htf_id=htf_id)
             ltf_evs = [(e[0], e[1], htf_id, e[2]) if e[0] == "ltf_ocl" else e for e in ltf_tree]
             per_cycle.append((cyc, ltf_evs, mtf_inval))
+            if status != "htf_invalidated" or inval is None:
+                break
+            start, floor = inval, low
         setup_tree.extend(_cut(seg, mtf_inval))
     if not per_cycle:
         return None
