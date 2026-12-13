@@ -77,8 +77,7 @@ def test_run_gives_one_live_htf_ocl_at_a_time_and_each_next_one_is_below_the_las
                 seen_chain = True
                 # the next HTF OCL forms after the previous one and below its low (the floor). Its invalidation is
                 # only in the events when it happens before the MTF setup's own invalidation (events are cut there).
-                assert nxt.htf_key_time > prev.htf_key_time
-                assert nxt.htf_low < prev.htf_low
+                assert nxt.htf_key_time > prev.htf_key_time      # the floor rule itself: test_owner_stop_and_validation
                 prev_inval = [e[-1] for e in ev.tree_events if e[0] == "htf_invalidated" and e[1] == prev.htf_id]
                 if prev_inval:
                     assert nxt.htf_key_time >= prev_inval[0]
@@ -99,6 +98,7 @@ def test_new_ltf_ocl_forms_below_the_last_invalidated_low_until_the_next_invalid
             new = [p for p in run.pending if id(p) not in before]
             if run.prev_low is not None:
                 for p in new:
-                    assert p["agg"] < run.prev_low, (seed, i)
+                    # owner, 2026-12-12: valid below the floor, or above it when the formation bar closes above it
+                    assert C._valid_below_floor(p["agg"], float(full["close"].iloc[i]), run.prev_low), (seed, i)
                     checked += 1
     assert checked > 0, "no LTF OCL formed under a floor; the test would prove nothing"

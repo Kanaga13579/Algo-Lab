@@ -30,7 +30,7 @@ def _first_sweep_after_ref(htf, touch_time):
             continue
         j, level = got
         for k in range(max(i + 1, j + 1, pos), len(htf)):
-            if low[k] < level:
+            if low[k] < level:                       # a sweep: a wick through the swing low (not an invalidation)
                 best = (i, k)
                 break
     return best
@@ -44,8 +44,8 @@ def _htf_stage_ref(htf, start_time, floor):
         o = P.ocl_rrg(htf, m)
         if o is None:
             continue
-        if floor is not None and not (o["key_level"] < floor):
-            continue
+        if floor is not None and not (o["key_level"] < floor or float(htf["close"].iloc[m]) > floor):
+            continue          # owner, 2026-12-12: valid below the floor, or above it when the formation closes above it
         touches = [p for p in range(m + 1, len(htf)) if hl[p] <= o["key_level"] <= hh[p]]
         if not touches:
             continue          # audit 2026-12-12: an untouched OCL no longer ends the search; later OCLs are seen

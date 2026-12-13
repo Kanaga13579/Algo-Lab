@@ -165,8 +165,10 @@ def test_ladder_path_emits_a_list_of_buys_with_the_htf_low_as_the_broker_stop(mo
     assert isinstance(sigs, list)
     for s_ in sigs:
         assert s_["side"] == "BUY" and s_["tp"] == 0.0
-        # the broker stop sits beyond the HTF low by the sizing buffer (not on it)
-        assert s_["sl"] == pytest.approx(s_["htf_low"] - 0.05 / 100.0 * s_["entry"]) and s_["sl"] < s_["htf_low"]
+        # owner, 2026-12-12: the broker level is below the HTF low (the stop-loss level sits below the low by ATR, and the
+        # broker level below that by ATR). The distance sized is the distance placed.
+        assert s_["sl"] < s_["htf_low"]
+        assert s_["sl"] == pytest.approx(s_["entry"] - s_["sizing_stop"])
         assert s_["lots"] >= SPEC.min_lot and s_["order_key"] and s_["group_id"].startswith("seq_engulfing|EURUSD|")
         assert s_["trigger_time"] == str(t)
 

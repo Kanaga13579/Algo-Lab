@@ -118,8 +118,8 @@ def _first_sweep_after_raw(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
             continue
         j, level = got
         first = max(i + 1, j + 1, pos)
-        # The first bar from `first` on whose low is under the level: one vector compare (A12 step 2), the
-        # same bar the original Python loop stopped on.
+        # The first bar from `first` on whose low is under the level: a SWEEP (a wick through the swing low). A sweep
+        # does not invalidate. Invalidation is a candle CLOSE under the level (htf_invalid_time, the MTF and LTF rules).
         hit = np.flatnonzero(low[first:] < level)
         if hit.size:
             best = (i, first + int(hit[0]))
@@ -131,6 +131,12 @@ def htf_swing_seen(htf: pd.DataFrame, touch_time) -> bool:
     _first_sweep_after_raw, so a sweep always implies a swing here. Only called while a funnel collects."""
     pos = int(htf.index.searchsorted(touch_time, side="left"))
     return any(P.swing_pattern(htf, i) is not None for i in range(1, min(pos, len(htf) - 1)))
+
+
+def _valid_below_floor(key: float, close: float, floor: Optional[float]) -> bool:
+    """A new OCL is valid against the floor (the low of the last invalidated OCL) when its key is below the floor, or
+    when it closes above the floor (owner, 2026-12-12: an OCL may form above the floor if it closes above it)."""
+    return floor is None or key < floor or close > floor
 
 
 def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float]):
@@ -145,7 +151,7 @@ def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float]):
         o = P.ocl_rrg(htf, m)
         if o is None:
             continue
-        if floor is not None and not (o["key_level"] < floor):
+        if floor is not None and not _valid_below_floor(o["key_level"], float(htf["close"].iloc[m]), floor):
             continue
         key = o["key_level"]
         hit = np.flatnonzero((hl[m + 1:] <= key) & (key <= hh[m + 1:]))   # first touch after m, vectorised
@@ -281,7 +287,7 @@ class _LtfRun:
         # second OCL formed behind a pending one would find no slot left to touch with.
         found = P.ltf_patterns(ltf, k) if not self.pending else []
         floor = self.prev_low
-        formed = [o for o in found if floor is None or o["key_level"] < floor]
+        formed = [o for o in found if floor is None or _valid_below_floor(o["key_level"], float(lc[k]), floor)]
         if k == n_l and len(formed) < len(found):
             F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the floor
             F.unique_hit("ltf_duplicate_or_cooldown_blocked", f"{t}|{len(found) - len(formed)}")
