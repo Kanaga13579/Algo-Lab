@@ -18,3 +18,16 @@ def broker_stop(entry: float, htf_low: float, buffer_pct: float = 0.05) -> float
     Equal to entry - the structure term of sizing_stop, so the lots are sized to this stop's distance.
     Placed exactly on the low, an ordinary wick through the structure closes the trade (DISASTER)."""
     return htf_low - buffer_pct / 100.0 * entry
+
+
+def stop_levels(htf_low: float | None, atr_value: float | None, sl_mult: float, broker_mult: float):
+    """Owner rule (2026-12-12). The stop-loss level is the HTF low minus sl_mult x ATR. The broker level is the stop-loss
+    level minus broker_mult x ATR, so it always sits below the stop-loss level. ATR gives the buffer, because the size
+    of the bar that closes the OCL is not known in advance. Returns (sl, broker) or None when an input is missing."""
+    if htf_low is None or atr_value is None or not math.isfinite(atr_value) or atr_value <= 0:
+        return None
+    if not (math.isfinite(sl_mult) and math.isfinite(broker_mult)) or sl_mult < 0 or broker_mult < 0:
+        return None
+    sl = float(htf_low) - sl_mult * atr_value
+    return sl, sl - broker_mult * atr_value
+

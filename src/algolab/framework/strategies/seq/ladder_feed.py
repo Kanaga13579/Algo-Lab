@@ -18,7 +18,7 @@ from algolab.framework.strategies.ladder import tree as T
 from algolab.framework.strategies.ladder.book import LadderBook, LotSpec, Order
 from algolab.framework.strategies.seq import cycle as C
 from algolab.framework.strategies.seq import funnel as F
-from algolab.framework.strategies.seq.stops import sizing_stop
+from algolab.framework.strategies.seq.stops import sizing_stop, stop_levels
 
 TOUCH_EVENT = {"aggressive": "ltf_agg_touch", "conservative": "ltf_cons_touch"}
 TIERS = ("aggressive", "conservative")
@@ -86,7 +86,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                   spec: LotSpec, allocation_pct: float, aggressive_share: float = 0.60,
                   loss_ceiling: float = 0.005, per_order_cap: float = 0.004, buffer_room: Optional[float] = None,
                   atr_by_time: Optional[Dict[object, float]] = None, atr_mult: float = 1.0,
-                  buffer_pct: float = 0.05, target_rr: Optional[float] = None,
+                  buffer_pct: float = 0.05, sl_atr_mult: float = 0.5, broker_atr_mult: float = 1.0,
+                  target_rr: Optional[float] = None,
                   trail_enabled: bool = True, catch_up_bars: int = 1,
                   catch_up_max_atr: float = 0.5) -> List[Order]:
     """Orders placed on the newest closed LTF bar by the ladder. Empty list = nothing to place (fail closed).
@@ -148,7 +149,16 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                     F.block("no_target_rr" if target_rr is None else "exit_rule_off")
                 continue
             atr = atr_by_time.get(t) if atr_by_time is not None else None
-            stop = sizing_stop(float(price), float(cycle.htf_low), atr, atr_mult, buffer_pct)
+            levels = stop_levels(float(cycle.htf_low), atr, sl_atr_mult, broker_atr_mult)
+            if levels is None:                            # no ATR (or a bad input): no order (fail closed)
+                if on_newest:
+                    F.block("no_atr_for_stop")
+                continue
+            stop = float(price) - levels[1]               # the distance to the broker level: sized and placed alike
+            if stop <= 0:
+                if on_newest:
+                    F.block("broker_level_above_entry")
+                continue
             order, why = book.place(ocl_id, float(price), d.fraction, stop, spec, buffer_room=buffer_room,
                                     tier=tier)
             if order is None:

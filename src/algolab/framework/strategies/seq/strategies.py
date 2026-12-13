@@ -21,7 +21,6 @@ from algolab.framework.strategies.seq import funnel as F
 from algolab.framework.strategies.seq import sequence as Q
 from algolab.framework.strategies.seq.cycle import mtf_cons_touch_time, mtf_touch
 from algolab.framework.strategies.seq.ladder_feed import newest_orders
-from algolab.framework.strategies.seq.stops import broker_stop
 
 
 @dataclass
@@ -56,7 +55,7 @@ class SeqStrategy(MultiTimeframeStrategy):
     def __init__(self, symbol, htf: str = "H1", mtf: str = "M15", ltf: str = "M5", count: int = 300,
                  atr_period: int = 14, sizing_stop_buffer_pct: float = 0.05,
                  hm_rsi_period: int = 9, hm_ema_period: int = 3, catch_up_bars: int = 1,
-                 catch_up_max_atr: float = 0.5, **extra):
+                 catch_up_max_atr: float = 0.5, sl_atr_mult: float = 0.5, broker_atr_mult: float = 1.0, **extra):
         super().__init__(symbol, ltf, count, htf=htf, mtf=mtf, ltf=ltf, atr_period=atr_period,
                          sizing_stop_buffer_pct=sizing_stop_buffer_pct, **extra)
         self.timeframes = (htf, mtf, ltf)          # the LAST name (ltf) is the bar identity for the Bot
@@ -67,6 +66,8 @@ class SeqStrategy(MultiTimeframeStrategy):
         self.hm_ema_period = int(hm_ema_period)
         self.catch_up_bars = int(catch_up_bars)     # newest closed bar plus this many - 1 earlier bars (audit 2026-12-12)
         self.catch_up_max_atr = float(catch_up_max_atr)
+        self.sl_atr_mult = float(sl_atr_mult)            # stop-loss level: HTF low minus this x ATR (owner, 2026-12-12)
+        self.broker_atr_mult = float(broker_atr_mult)    # broker level: stop-loss level minus this x ATR
         self.entries = 0
         self.exits = 0
         self.ladder: LadderContext | None = None     # set by the runner; None = no signal (fail closed)
@@ -112,13 +113,14 @@ class SeqStrategy(MultiTimeframeStrategy):
                                loss_ceiling=lc.loss_ceiling, per_order_cap=lc.per_order_cap,
                                buffer_room=lc.buffer_room, atr_by_time=atr_by_time,
                                atr_mult=lc.atr_multiplier, buffer_pct=self.sizing_stop_buffer_pct,
+                               sl_atr_mult=self.sl_atr_mult, broker_atr_mult=self.broker_atr_mult,
                                target_rr=lc.target_rr, trail_enabled=lc.trail_enabled,
                                catch_up_bars=self.catch_up_bars, catch_up_max_atr=self.catch_up_max_atr)
         F.hit("orders_emitted", len(orders))
         for o in orders:
             F.unique_hit("orders_emitted", f"{o.ocl_id}|{o.price}")
         return [{"side": "BUY", "entry": o.price, "lots": o.lots,
-                 "sl": broker_stop(o.price, o.htf_low, self.sizing_stop_buffer_pct), "tp": 0.0,
+                 "sl": (o.price - o.stop) if o.stop else None, "tp": 0.0,
                  "htf_low": o.htf_low, "sizing_stop": o.stop, "atr": atr_by_time.get(ltf.index[-1]),
                  "trigger_time": str(ltf.index[-1]), "pattern": self.kind, "ocl_id": o.ocl_id, "ladder": True,
                  "atr_period": self.atr_period, "tier": o.tier,
