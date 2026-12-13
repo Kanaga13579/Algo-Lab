@@ -13,7 +13,9 @@ from algolab.profile import ROOT
 #   e0abdd2 (Dec 10) and abde3b2 (Dec 11): Hilega-Milega gate on the seq_* entries (owner filter).
 #   2026-12-12: fail-type setups (egpattern_body, ocl_top, ocl_bottom) no longer place BUY orders. The one
 #   trade this seed used to take came from seq_engulfing_fail (a fail type) and was a wrong-side BUY.
-PINNED_DIGEST = "a5bb76b55a6d0808c319cc6ec53e36fa5c2cde8936f8c8d51cb406a7addc1551"
+# Re-pinned 2026-12-12 (owner rules): the new OCL validity (valid above the floor when the formation closes above it)
+# lets one LTF OCL in the sample go live: 1 order, net -11.05. The strict floor gives 0 orders.
+PINNED_DIGEST = "63e117210e895f51fe253353a0835e0fb9539840638f7fe4223f7871d8921717" + ""
 
 
 def test_fixed_seed_replay_output_is_unchanged():

@@ -208,3 +208,24 @@ Tests: 2876 passed, 4 skipped.
 - Tests: 2878 passed, 4 skipped. Restored two ratio tests that were dropped during the edit, and checked the test-name
   list against the last commit.
 - Validate again on real data: the HTF slot timing changes which OCLs get a slot.
+
+## Round 10 (owner rules): floor validity, sweep vs validation, broker level by ATR
+
+- Floor validity relaxed. A new OCL is valid against the floor (the low of the last invalidated OCL) if its key is below
+  the floor, or if its formation bar closes above the floor. Applies to HTF and LTF OCLs.
+- Sweep and validation (clarified by owner):
+  - A sweep is a wick through the swing low. A sweep does not invalidate. Kept as a wick.
+  - Validation and invalidation are a candle CLOSE under the OCL low. This was already the rule in the HTF, MTF and LTF
+    invalidation checks; confirmed, nothing changed.
+  - An earlier edit in this round had made the sweep require a close. Reverted.
+- Stops (`seq/stops.py` `stop_levels`):
+  - Stop-loss level = HTF low - `sl_atr_mult` x ATR (default 0.5).
+  - Broker level = stop-loss level - `broker_atr_mult` x ATR (default 1.0), so the broker level is always below the stop-loss.
+  - One distance drives both lot sizing and the placed stop (distance = entry - broker level). Before, the sizing used one
+    formula and the placed stop another, so the risk being sized was not the risk being placed.
+  - Placeholders: the two multipliers and the ATR timeframe (the ATR passed to the ladder, the LTF ATR at the touch bar) are
+    for the owner to confirm.
+- Replay: re-pinned. The relaxed floor lets one LTF OCL go live in the sample: 1 order, net -11.05. With the strict floor it
+  is 0 orders. Attributed by switching the floor back for one run.
+- Tests: 2886 passed, 4 skipped. New: tests/test_owner_stop_and_validation.py.
+- Validate again on real data.
