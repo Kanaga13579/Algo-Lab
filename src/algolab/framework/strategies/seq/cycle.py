@@ -139,7 +139,7 @@ def _valid_below_floor(key: float, close: float, floor: Optional[float]) -> bool
     return floor is None or key < floor or close > floor
 
 
-def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float]):
+def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float], before_time=None):
     """First HTF OCL (oldest first) forming at or after start_time whose key is touched after it forms.
     With a floor, the key must sit below it. Returns (end_index, ocl, touch_index) or None.
     Audit 2026-12-12: an OCL whose key is not touched yet no longer stops the search. A later OCL that is touched is
@@ -148,6 +148,8 @@ def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float]):
     # The index is sorted, so "index[m] < start_time" is "m < first": one binary search, not a scan from bar 3.
     first = max(3, int(htf.index.searchsorted(start_time, side="left")))
     for m in range(first, len(htf)):
+        if before_time is not None and htf.index[m] >= before_time:
+            break                             # owner (2026-12-12): the OCL must form before the sweep is voided
         o = P.ocl_rrg(htf, m)
         if o is None:
             continue
@@ -394,12 +396,12 @@ def first_sweep_after(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
     return res[key]
 
 
-def htf_stage(htf: pd.DataFrame, start_time, floor: Optional[float]):
-    """Memoised _htf_stage_raw, keyed by the HTF bars, start and floor. Returns a fresh copy of the OCL dict."""
+def htf_stage(htf: pd.DataFrame, start_time, floor: Optional[float], before_time=None):
+    """Memoised _htf_stage_raw, keyed by the HTF bars, start, floor and the limit. Returns a fresh copy of the OCL dict."""
     res = _results_for(htf)
-    key = ("stage", start_time, floor)
+    key = ("stage", start_time, floor, before_time)
     if key not in res:
-        got = _htf_stage_raw(htf, start_time, floor)
+        got = _htf_stage_raw(htf, start_time, floor, before_time)
         res[key] = None if got is None else (got[0], dict(got[1]), got[2])
     got = res[key]
     return None if got is None else (got[0], dict(got[1]), got[2])
@@ -423,6 +425,7 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
     for touch_time, mtf_inval, _, end, level in setups:
         # two setups can touch on the same bar: the setup's own end bar keeps their ids apart (audit 2026-12-12)
         mtf_id = f"mtf|{touch_time}|{end}"
+        void_time = None                       # no sweep, nothing to void (set below for the sweep kinds)
         if kind in NO_SWEEP_KINDS:
             start = touch_time
         else:
@@ -433,6 +436,13 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
             if sweep is None:
                 continue
             start = htf.index[sweep[1]]
+            # Owner (2026-12-12, option A): a sweep is a wick under the swing low. It is confirmed only if an OCL forms
+            # before a candle CLOSES under that low. That close voids the sweep, so the first OCL must form before it.
+            sweep_i, sweep_k = sweep
+            swing_level = P.swing_pattern(htf, sweep_i)[1]
+            closes = htf["close"].to_numpy(dtype=float)
+            under = np.flatnonzero(closes[sweep_k:] < swing_level)
+            void_time = htf.index[sweep_k + int(under[0])] if under.size else None
         seg: List[Tuple] = []
         cons = mtf_cons_touch_time(kind, mtf, touch_time, mtf_inval, end=end)
         if cons is not None:
@@ -441,7 +451,8 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         # OCL must form after that and below the invalidated low (the floor).
         floor = None
         while True:
-            h = htf_stage(htf, start, floor)
+            # only the first OCL after a sweep is limited by the sweep's void time; later ones start at an invalidation
+            h = htf_stage(htf, start, floor, void_time if floor is None else None)
             if h is None:
                 break
             m, ocl, hp = h

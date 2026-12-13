@@ -181,8 +181,10 @@ def test_every_bar_is_counted_once_and_totals_are_exact():
             totals[r] += d["blocks"].get(r, 0)
         # a bar either passes the HTF sweep or is blocked there, never both
         assert (d["gates"]["htf_sweep_ok"] == 1) != ("no_htf_sweep" in d["blocks"])
-    assert totals == {"htf_sweep_ok": 59, "ltf_trigger_ok": 0, "risk_rr_ok": 0,
-                      "no_htf_sweep": 1, "no_ltf_trigger": 59}
+    # owner (2026-12-12, option A): a sweep counts only if an OCL forms before a close under its low. 28 bars whose
+    # sweep was voided that way no longer count (was 59 sweeps).
+    assert totals == {"htf_sweep_ok": 31, "ltf_trigger_ok": 0, "risk_rr_ok": 0,
+                      "no_htf_sweep": 29, "no_ltf_trigger": 31}
 
 
 def test_zero_equity_is_blocked_after_the_htf_sweep():
