@@ -238,3 +238,15 @@ Tests: 2876 passed, 4 skipped.
 - Effect: the stop is wider than with the LTF ATR. In the replay sample, the one order that the relaxed floor had let in
   is now refused by the per-cycle loss ceiling (planned loss over the ceiling). Replay: 0 orders. Re-pinned with the cause.
 - Tests: 2886 passed, 4 skipped.
+
+## Round 12 (owner, option A): a sweep is confirmed only if an OCL forms before a close under its low
+
+- Sweep = a wick under the swing low (unchanged). Invalidation = a candle close under the OCL low (unchanged).
+- New: the sweep is confirmed only if an OCL forms before the first candle that closes under the swing low (the void
+  time). That close voids the sweep. The first OCL after a sweep must form before the void time. Later OCLs in the chain
+  start from an invalidation and are not limited by it.
+- Example: OCL low 1.1000. Bar S wicks to 1.0992 and closes 1.1006 (sweep). Bar N closes 1.0990 (void). No OCL forms
+  before N, so nothing confirmed and nothing traded.
+- Tests: tests/test_sweep_confirmation.py. Funnel totals on the fixture: 31 sweep bars (was 59); 28 voided.
+- Replay pin unchanged. Full suite: 2342 passed, 4 skipped.
+- HTF ATR for the stop (owner, confirmed): already on the branch (commit 1ff3a35), read at the HTF OCL's key bar.
