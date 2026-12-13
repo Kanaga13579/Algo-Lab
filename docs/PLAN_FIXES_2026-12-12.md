@@ -229,3 +229,12 @@ Tests: 2876 passed, 4 skipped.
   is 0 orders. Attributed by switching the floor back for one run.
 - Tests: 2886 passed, 4 skipped. New: tests/test_owner_stop_and_validation.py.
 - Validate again on real data.
+
+## Round 11 (owner confirmed): multipliers 0.5 / 1.0, stop buffer from the HTF ATR
+
+- Confirmed: sl_atr_mult 0.5, broker_atr_mult 1.0.
+- The stop buffer now uses the HTF ATR, read at the bar of the HTF OCL (its key touch). Causal rolling mean, 14 bars
+  (`atr_period`), computed on the HTF frame each signal.
+- Effect: the stop is wider than with the LTF ATR. In the replay sample, the one order that the relaxed floor had let in
+  is now refused by the per-cycle loss ceiling (planned loss over the ceiling). Replay: 0 orders. Re-pinned with the cause.
+- Tests: 2886 passed, 4 skipped.
