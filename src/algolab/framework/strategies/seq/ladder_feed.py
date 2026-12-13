@@ -87,6 +87,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                   loss_ceiling: float = 0.005, per_order_cap: float = 0.004, buffer_room: Optional[float] = None,
                   atr_by_time: Optional[Dict[object, float]] = None, atr_mult: float = 1.0,
                   buffer_pct: float = 0.05, sl_atr_mult: float = 0.5, broker_atr_mult: float = 1.0,
+                  htf_atr_by_time: Optional[Dict[object, float]] = None,
                   target_rr: Optional[float] = None,
                   trail_enabled: bool = True, catch_up_bars: int = 1,
                   catch_up_max_atr: float = 0.5) -> List[Order]:
@@ -148,8 +149,9 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                 if on_newest:                             # fail closed: the tier's exit rule is off
                     F.block("no_target_rr" if target_rr is None else "exit_rule_off")
                 continue
-            atr = atr_by_time.get(t) if atr_by_time is not None else None
-            levels = stop_levels(float(cycle.htf_low), atr, sl_atr_mult, broker_atr_mult)
+            # owner, 2026-12-12: the stop buffer is the HTF ATR, read at the bar of this HTF OCL (its key touch)
+            atr_htf = htf_atr_by_time.get(cycle.htf_key_time) if htf_atr_by_time is not None else None
+            levels = stop_levels(float(cycle.htf_low), atr_htf, sl_atr_mult, broker_atr_mult)
             if levels is None:                            # no ATR (or a bad input): no order (fail closed)
                 if on_newest:
                     F.block("no_atr_for_stop")

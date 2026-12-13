@@ -108,12 +108,14 @@ class SeqStrategy(MultiTimeframeStrategy):
         F.unique_hit("mtf_hm_ok", got[0])
         touch_time = got[0]
         atr_by_time = self._atr_map(ltf)
+        htf_atr = self._htf_atr_map(htf)
         orders = newest_orders(self.kind, mtf, htf, ltf, equity=lc.equity, spec=lc.spec,
                                allocation_pct=lc.allocation_pct, aggressive_share=lc.aggressive_share,
                                loss_ceiling=lc.loss_ceiling, per_order_cap=lc.per_order_cap,
                                buffer_room=lc.buffer_room, atr_by_time=atr_by_time,
                                atr_mult=lc.atr_multiplier, buffer_pct=self.sizing_stop_buffer_pct,
                                sl_atr_mult=self.sl_atr_mult, broker_atr_mult=self.broker_atr_mult,
+                               htf_atr_by_time=htf_atr,
                                target_rr=lc.target_rr, trail_enabled=lc.trail_enabled,
                                catch_up_bars=self.catch_up_bars, catch_up_max_atr=self.catch_up_max_atr)
         F.hit("orders_emitted", len(orders))
@@ -136,6 +138,12 @@ class SeqStrategy(MultiTimeframeStrategy):
             return False
         direction = hm_direction_cached(mtf["close"].to_numpy(), self.hm_rsi_period, self.hm_ema_period)
         return int(direction[-1]) == want
+
+    def _htf_atr_map(self, htf: pd.DataFrame) -> dict:
+        """HTF ATR by HTF bar time (owner, 2026-12-12: the stop buffer uses the HTF ATR). Causal rolling mean, so a
+        bar's value uses only that bar and the ones before it. NaN (no full history yet) is left out."""
+        s = atr_series(htf, self.atr_period)
+        return {t: float(v) for t, v in s.items() if v == v}
 
     def _atr_map(self, ltf: pd.DataFrame) -> dict:
         """ATR by LTF bar time, from self.atr_cache. The ATR at a bar uses only that bar and the ones before it, so

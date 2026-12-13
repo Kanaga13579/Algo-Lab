@@ -64,6 +64,12 @@ def test_the_replay_is_deterministic():
     assert [(o.ocl_id, o.lots, o.price) for o in a] == [(o.ocl_id, o.lots, o.price) for o in b]
 
 
+def _htf_atr(h):
+    from algolab.backtest.engine import atr as _atr
+    s = _atr(h, 14)
+    return {t: float(v) for t, v in s.items() if v == v}
+
+
 def test_orders_are_placed_on_real_touches_when_the_account_is_large_enough():
     """Truncate the data at each real touch: the touch is then the newest bar, and the feed must place it."""
     placed = 0
@@ -78,7 +84,7 @@ def test_orders_are_placed_on_real_touches_when_the_account_is_large_enough():
                     mm, hh, ll = m.loc[:t], h.loc[:t], l.loc[:t]
                     orders = LF.newest_orders(kind, mm, hh, ll, equity=1_000_000, spec=SPEC, allocation_pct=2.5,
                                               buffer_room=0.01, atr_by_time=atr_for(ll),
-                                              target_rr=2.0, trail_enabled=True)
+                                              htf_atr_by_time=_htf_atr(h), target_rr=2.0, trail_enabled=True)
                     for o in orders:
                         assert o.ocl_id == ocl and o.price == pytest.approx(price)
                     placed += len(orders)
