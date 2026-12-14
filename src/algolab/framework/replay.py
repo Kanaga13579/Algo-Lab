@@ -15,6 +15,7 @@ import pandas as pd
 
 from algolab.live.adapter import AdapterError
 from algolab.framework.prop import PropGuard  # noqa: F401  (re-exported type for callers)
+from algolab.ops.risk_units import planned_risk_money, r_multiple
 
 CONTRACT = 100000.0
 
@@ -128,9 +129,12 @@ class SimBroker:
             raise AdapterError(f"unknown side {side!r}")
         self._ticket += 1
         t = self._ticket
+        # Planned risk at open, in account currency: the unit of R (plan rev 2, Phase 1). Fixed at open, so a later
+        # stop change cannot change the unit. Same formula as the live journal (ops/risk_units.py).
+        risk = planned_risk_money(fill, float(sl), float(lots), CONTRACT, self.rate(symbol))
         self.positions[t] = {"ticket": t, "symbol": symbol, "side": sign, "price_open": fill,
                              "sl": float(sl), "tp": float(tp) if tp and tp > 0 else None,
-                             "volume": float(lots), "magic": int(magic), "time": self.now}
+                             "volume": float(lots), "magic": int(magic), "time": self.now, "risk": risk}
         self.orders.append({"ticket": t, "symbol": symbol, "side": side, "lots": float(lots),
                             "fill": fill, "sl": float(sl), "tp": tp, "time": self.now,
                             "equity": self.equity_mark()})
@@ -152,7 +156,8 @@ class SimBroker:
         self.balance += net
         self.trades.append({"ticket": ticket, "symbol": pos["symbol"], "side": pos["side"], "lots": pos["volume"],
                             "entry_time": str(pos["time"]), "exit_time": str(self.now),
-                            "entry": pos["price_open"], "exit": px, "pnl": net, "reason": reason})
+                            "entry": pos["price_open"], "exit": px, "pnl": net, "reason": reason,
+                            "risk": pos.get("risk"), "r": r_multiple(net, pos.get("risk"))})
 
     def intrabar(self, j: int) -> None:
         """Broker stops and targets that fired inside bar j. A long closes on the bid (mid minus half the
@@ -226,6 +231,7 @@ async def run_replay(sim: SimBroker, symbols: list[str], cfg: dict, prop_cfg: di
     events: list[dict] = []
     results: list[dict] = []
     curve: list[dict] = []
+    event_counts: dict = {}                        # plan rev 2, Phase 4: summed over every cycle
     for i in range(warmup, len(sim.index)):
         sim.set_index(i)
         sim.intrabar(i - 1)
@@ -239,8 +245,12 @@ async def run_replay(sim: SimBroker, symbols: list[str], cfg: dict, prop_cfg: di
         if fw is not None:
             events.extend(fw["events"])
             results.extend(fw["results"])
+            for key, row in (fw.get("event_counts") or {}).items():
+                tot = event_counts.setdefault(key, {})
+                for ev, n in row.items():
+                    tot[ev] = tot.get(ev, 0) + int(n)
             status = fw["prop"]["status"] if fw["prop"] else None
         curve.append({"t": sim.now, "equity": eq, "status": status, "orders": len(sim.orders)})
     sim.set_index(len(sim.index) - 1)
     sim.close_all("EOD")
-    return {"curve": curve, "events": events, "results": results}
+    return {"curve": curve, "events": events, "results": results, "event_counts": event_counts}

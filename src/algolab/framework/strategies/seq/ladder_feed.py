@@ -69,6 +69,42 @@ def _count_ocl_ordinals(plan: list, newest) -> None:
             F.hit(f"htf_conservative_ocl_{slot}")
 
 
+def attribution(d, ocl_id: str, touch: str) -> dict:
+    """Which MTF level, HTF OCL and LTF OCL an order came from (plan rev 3). Read from the touch decision's context:
+    (MTF (stage, slot, budget) or None, HTF (stage, slot, budget) or None, leaf stage). Labels are stable strings,
+    so the attribution report can group on them: e.g. mtf "aggressive_1", htf "conservative_2", ltf "aggressive"."""
+    ctx = d.context if d.context else ()
+    mtf = ctx[0] if len(ctx) > 0 else None
+    htf = ctx[1] if len(ctx) > 1 else None
+    leaf = ctx[2] if len(ctx) > 2 else None
+    tier = mtf[0] if mtf else None
+    return {"mtf": f"{mtf[0]}_{mtf[1]}" if mtf else None,
+            "htf": f"{htf[0]}_{htf[1]}" if htf else None,
+            "ltf": "aggressive" if touch == "ltf_agg_touch" else "conservative",
+            "leaf": leaf,
+            "ltf_ocl": str(ocl_id),
+            "tier": tier}
+
+
+def _count_level_slots(plan: list, newest) -> None:
+    """Counts, on the newest bar, every LTF touch that was allocated, by the MTF, HTF and LTF level it belongs to
+    (plan rev 3). Aggressive and conservative touches both count. Each distinct LTF OCL and touch kind counts once.
+    Names: mtf_<stage>_ocl_<slot>, htf_<stage>_ocl_<slot>, ltf_<kind>. The HTF names keep the old htf_* spelling."""
+    for d in plan:
+        if d.event[0] not in TOUCH_EVENT or d.refused is not None or d.event[-1] != newest:
+            continue
+        key = f"{d.event[1]}|{d.event[0]}"
+        ctx = d.context if d.context else ()
+        mtf = ctx[0] if len(ctx) > 0 else None
+        htf = ctx[1] if len(ctx) > 1 else None
+        if mtf:
+            F.unique_hit(f"mtf_{mtf[0]}_ocl_{mtf[1]}", key)
+        if htf and htf[1] is not None and htf[1] <= (T.HTF_AGGRESSIVE_COUNT if htf[0] == T.AGGRESSIVE
+                                                    else T.HTF_CONSERVATIVE_COUNT):
+            F.unique_hit(f"htf_{htf[0]}_ocl_{htf[1]}", key)
+        F.unique_hit("ltf_aggressive" if d.event[0] == "ltf_agg_touch" else "ltf_conservative", key)
+
+
 def _mtf_tier(d) -> Optional[str]:
     """The MTF entry tier of an LTF touch: the stage of the MTF OCL it belongs to (tree context[0][0])."""
     ctx = d.context[0] if d.context else None
@@ -167,6 +203,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                 if on_newest:
                     F.block("min_lot_skip" if why == "below_min_lot" else why)
                 continue
+            order.attr = attribution(d, ocl_id, TOUCH_EVENT[name])   # plan rev 3: which MTF / HTF / LTF OCL
             book.record_fill(order, order.lots)     # full fill assumed for the replay
             if t == newest:
                 fresh.append(order)
@@ -175,7 +212,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
     if F.active():
         _count_substages(ev.tree_events, newest)
         _count_plan_slots(plan, newest)
-        _count_ocl_ordinals(plan, newest)
+        _count_ocl_ordinals(plan, newest)           # owner-pinned ordinal counter (tests/test_seq_funnel.py)
+        _count_level_slots(plan, newest)            # plan rev 3: every level, both touch kinds
     if trigger:
         F.hit("ltf_trigger_ok")
     else:

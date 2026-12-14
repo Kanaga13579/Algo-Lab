@@ -227,7 +227,16 @@ def cmd_owner(args) -> int:
     return 2
 
 
-COMMANDS = {"doctor": cmd_doctor, "validate": cmd_validate, "dashboard": cmd_dashboard, "status": cmd_status,
+def cmd_attribution(_) -> int:
+    """Live profitability by MTF level, HTF OCL and LTF touch, from the trade journal (plan rev 3). Read-only."""
+    from algolab.framework import attribution as A
+    from algolab.ops import journal
+    report = A.summarize(A.rows_from_journal(journal.read()), min_trades=3)
+    print("\n".join(A.format_lines(report)))
+    return 0
+
+
+COMMANDS = {"attribution": cmd_attribution, "doctor": cmd_doctor, "validate": cmd_validate, "dashboard": cmd_dashboard, "status": cmd_status,
             "kill": cmd_kill, "resume": cmd_resume, "select": cmd_select,
             "promote": cmd_promote, "optimize": cmd_optimize, "sealed": cmd_sealed,
             "secret": cmd_secret, "owner": cmd_owner}

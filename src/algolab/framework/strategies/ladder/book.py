@@ -43,6 +43,7 @@ class Order:
     tier: Optional[str] = None   # MTF entry tier: "aggressive" | "conservative" (sets the exit rule of its group)
     filled: float = 0.0
     closed: bool = False
+    attr: Optional[dict] = None   # MTF / HTF / LTF identity of the touch that placed it (plan rev 3, attribution)
 
     @property
     def unfilled(self) -> float:

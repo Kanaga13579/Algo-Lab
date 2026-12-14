@@ -23,8 +23,9 @@ SETUP_KINDS = ("egpattern_open", "egpattern_body", "ocl_key", "ocl_top", "ocl_bo
 
 
 def _arrays(df: pd.DataFrame):
-    return (df["open"].to_numpy(dtype=float), df["high"].to_numpy(dtype=float),
-            df["low"].to_numpy(dtype=float), df["close"].to_numpy(dtype=float))
+    """Same arrays as before, from the identity-checked cache in patterns (rev 3.2: this helper was called 121k times
+    per 1,000-bar replay and re-converted the whole frame each time)."""
+    return P._arrays(df)
 
 
 def _fail_start(mtf: pd.DataFrame, kind: str, end: int) -> Optional[int]:

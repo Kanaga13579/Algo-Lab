@@ -111,8 +111,10 @@ def _first_sweep_after_raw(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
     # The index is time-ordered, so "index[k] >= touch_time" is "k >= pos". One searchsorted replaces a pandas
     # lookup per candidate (the replay's main cost before this change).
     pos = int(htf.index.searchsorted(touch_time, side="left"))
-    best = None
-    for i in range(1, min(pos, len(htf) - 1)):
+    # The result is the LARGEST swing index i that has a sweep (the old loop kept overwriting with later i). So the
+    # swings are read newest first and the first one with a sweep is the answer: the same pair, found without
+    # scanning the older swings (plan rev 3.2, the replay's main scan).
+    for i in range(min(pos, len(htf) - 1) - 1, 0, -1):
         got = P.swing_pattern(htf, i)
         if got is None:
             continue
@@ -122,15 +124,16 @@ def _first_sweep_after_raw(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
         # does not invalidate. Invalidation is a candle CLOSE under the level (htf_invalid_time, the MTF and LTF rules).
         hit = np.flatnonzero(low[first:] < level)
         if hit.size:
-            best = (i, first + int(hit[0]))
-    return best
+            return (i, first + int(hit[0]))
+    return None
 
 
 def htf_swing_seen(htf: pd.DataFrame, touch_time) -> bool:
     """A swing low formed before the MTF touch (the level a sweep would break), swept or not. Same bar range as
     _first_sweep_after_raw, so a sweep always implies a swing here. Only called while a funnel collects."""
     pos = int(htf.index.searchsorted(touch_time, side="left"))
-    return any(P.swing_pattern(htf, i) is not None for i in range(1, min(pos, len(htf) - 1)))
+    # newest first: the answer is a boolean, so the first swing found ends the scan (rev 3.2, exact)
+    return any(P.swing_pattern(htf, i) is not None for i in range(min(pos, len(htf) - 1) - 1, 0, -1))
 
 
 def _valid_below_floor(key: float, close: float, floor: Optional[float]) -> bool:
@@ -359,6 +362,10 @@ def _results_for(df: pd.DataFrame) -> dict:
     o, h, l, c = _arrays(df)
     arrs = (o, h, l, c, df.index.asi8)
     for n_, (snap, res) in enumerate(_SNAPS):
+        # Quick reject (rev 3.2, exact): equal frames have equal newest bars, so a different newest bar (the usual
+        # case, one new bar per cycle) is rejected in O(1), before any full comparison.
+        if len(snap[4]) != len(arrs[4]) or any(len(a) and a[-1] != b[-1] for a, b in zip(snap, arrs)):
+            continue
         if all(len(a) == len(b) and np.array_equal(a, b) for a, b in zip(snap, arrs)):
             if n_:
                 _SNAPS.insert(0, _SNAPS.pop(n_))

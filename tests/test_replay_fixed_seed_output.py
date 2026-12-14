@@ -26,7 +26,11 @@ def test_fixed_seed_replay_output_is_unchanged():
     cfg["timeframe"] = "M5"
     rep = run_e2e(["EURUSD", "USDJPY"], bars=1200, seed=7, data_dir=None, prop_enabled=False,
                   strategy_types=tuple(SEQ_TYPES), framework_cfg=cfg)
-    body = {k: v for k, v in rep.items() if k != "data"}
+    # Plan rev 2 added event counts, the gate funnel and per-trade planned risk / R. They are reporting only, so they are left out of
+    # the pin: the digest still guards every decision (orders, fills, exits, P&L, checks).
+    body = {k: v for k, v in rep.items() if k not in ("data", "event_counts", "funnel", "attribution",
+                                                      "trade_attribution", "stages")}
+    body["trade_log"] = [{k: v for k, v in t.items() if k not in ("risk", "r")} for t in body["trade_log"]]
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
     assert rep["passed"]
     assert digest == PINNED_DIGEST, f"replay output changed: {rep['orders']} orders, net {rep['net']}"

@@ -247,6 +247,9 @@ def _record_risk(ad, rec: dict, account_ccy: str) -> float:
     return abs(entry - stop) * float(rec["volume"]) * size * rate
 
 
+from algolab.ops.risk_units import planned_risk_money  # noqa: E402
+
+
 def _planned_risk_money(ad, symbol: str, entry: float, stop: float, lots: float, account_ccy: str) -> float | None:
     """Account-currency loss planned at the stop: |entry - stop| x lots x contract size x rate. The unit of R in the
     journal (audit A5). None when the conversion or the spec is unknown (the journal then keeps no R)."""
@@ -255,9 +258,7 @@ def _planned_risk_money(ad, symbol: str, entry: float, stop: float, lots: float,
         size = float(ad.symbol_info(symbol)["contract_size"])
     except (AdapterError, KeyError, TypeError, ValueError):
         return None
-    if rate is None:
-        return None
-    return abs(float(entry) - float(stop)) * float(lots) * size * rate
+    return planned_risk_money(entry, stop, lots, size, rate)     # shared formula (ops/risk_units.py)
 
 
 def open_exposure(ad, tracked: dict, groups: dict, account_ccy: str,
@@ -472,7 +473,8 @@ def build_bot(ad, p: dict, symbols: list[str], equity: float, cfg: dict, account
                             side=rec["side"], ticket=rec.get("ticket"), lots=rec["lots"],
                             entry=entry, sl=rec["sl"], tp=rec.get("tp") or None,
                             setup=rec.get("group_id") if rec.get("ladder") else None,
-                            risk=_planned_risk_money(ad, rec["symbol"], entry, rec["sl"], rec["lots"], account_ccy))
+                            risk=_planned_risk_money(ad, rec["symbol"], entry, rec["sl"], rec["lots"], account_ccy),
+                            attr=rec.get("attr"))
 
     def on_seen(key: str) -> None:
         keys = read_json(SEEN_STATE, {}, strict=True).get("keys", [])
@@ -556,6 +558,7 @@ def build_bot(ad, p: dict, symbols: list[str], equity: float, cfg: dict, account
                     continue
                 obj.ladder = ctx
                 obj.atr_cache = _atr_cache(ad, s, obj.ltf, obj.atr_period)
+                obj.htf_atr_cache = _atr_cache(ad, s, obj.htf, obj.atr_period)     # plan rev 2, Phase 2
             obj.entry_index = entry_index
             objs[(entry_index, obj.name, s)] = obj
             if isinstance(obj, MultiTimeframeStrategy) and _key(obj.name, s) in saved:
@@ -694,4 +697,5 @@ async def run_framework(ad, p: dict, symbols: list[str], equity: float, now: dat
     return {"results": results, "events": events, "orphans": orphans,
             "expectancy": journal.expectancy_stats(limit=window),
             "entries_blocked": None if allow_entries else entry_block_reason,
-            "prop": guard.summary() if guard is not None else None}
+            "prop": guard.summary() if guard is not None else None,
+            "event_counts": bot.event_counts}     # plan rev 2, Phase 4: counts for this cycle, replay sums them

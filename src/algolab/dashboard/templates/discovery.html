@@ -40,8 +40,6 @@ body{background:var(--bg);color:var(--tx);font:12px/1.45 "JetBrains Mono",ui-mon
 .ddbtn,.btn,#seq-addsym{background:transparent;color:var(--cy);border:1px solid var(--ln);border-radius:3px;padding:3px 10px;font:inherit;cursor:pointer}
 .btn:disabled,.ddbtn:disabled{color:var(--dim);cursor:default}
 #seq-addsym{color:var(--tx);cursor:text;width:220px}
-/* the controls card must not clip its dropdown panels (.pn is overflow:hidden) */
-.seqctl{overflow:visible}
 .ddpanel{position:absolute;z-index:30;top:100%;left:0;margin-top:2px;background:var(--pn);border:1px solid var(--ln);padding:6px;max-height:320px;overflow:auto;min-width:240px}
 .ddpanel label{display:block;padding:2px 4px;white-space:nowrap;cursor:pointer}
 table.t{width:100%;border-collapse:collapse}
@@ -287,8 +285,8 @@ draw();
 </div>
 <div id="tab-seq" hidden>
  <div class="seqwrap">
-  <section class="pn seqctl">
-   <h3>Seq select<span>one run tests strategy × symbol × triple on the validation slice · sealed 10% never read · saves results only</span></h3>
+  <section class="pn">
+   <h3>Seq select <span>one run tests strategy × symbol × triple on the validation slice · sealed 10% never read · saves results only</span></h3>
    <div class="bd">
     <div class="ddrow">
      <div class="dd" id="dd-sym"></div>

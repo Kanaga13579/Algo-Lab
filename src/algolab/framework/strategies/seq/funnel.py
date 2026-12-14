@@ -5,7 +5,12 @@ Counting is a side effect only: it never changes a decision.
 
 Off by default: hit() and block() do nothing unless a replay wraps its run in collect(). The live path never does,
 so it pays one None check per gate. Each process has its own active collector, so a process pool gives each
-replay its own counts."""
+replay its own counts.
+
+Scopes (plan rev 2, Phase 5): inside scope(name), every count is added to the overall totals AND to a per-scope
+child (the Bot uses "strategy|entry|symbol" as the scope). Overall totals are unchanged by scopes, so callers that
+read them (seq_select, validation) get the same numbers as before.
+"""
 from __future__ import annotations
 
 from collections import Counter
@@ -36,6 +41,11 @@ class Funnel:
         self.gates: Counter = Counter()
         self.blocks: Counter = Counter()
         self.unique: dict = {}            # gate -> set of distinct event keys (audit 2026-12-12: per-bar vs per-event)
+        self.scopes: dict = {}            # scope name -> child Funnel (children never have children)
+        self.scope: Optional[str] = None  # the scope currently open, or None
+
+    def _child(self) -> "Funnel":
+        return self.scopes.setdefault(self.scope, Funnel())
 
     def _events(self, name: str) -> int:
         """Events for a gate: distinct event keys where the gate records them (audit 2026-12-12: count per event),
@@ -44,14 +54,23 @@ class Funnel:
             return len(self.unique[name])
         return int(self.gates.get(name, 0))
 
+    def _plain(self) -> dict:
+        # Level counters (mtf_*, htf_*, ltf_*, plan rev 3) are reported next to the fixed sub-stages.
+        extra = sorted(k for k in (set(self.unique) | set(self.gates))
+                       if k not in GATES and k not in SUBSTAGES and k.startswith(("mtf_", "htf_", "ltf_")))
+        return {"gates": {g: self._events(g) for g in GATES},
+                "substages": {s: self._events(s) for s in (*SUBSTAGES, *extra)},
+                "per_bar": {n: int(self.gates.get(n, 0)) for n in (*GATES, *SUBSTAGES, *extra)},
+                "blocks": dict(sorted(self.blocks.items()))}
+
     def as_dict(self) -> dict:
         """Plain ints, so the result can be saved as JSON. `gates` and `substages` count EVENTS (each event once).
         `per_bar` keeps the old per-bar counts, which repeat one setup on every bar it stays true. Every name is
-        present, zero when never reached."""
-        return {"gates": {g: self._events(g) for g in GATES},
-                "substages": {s: self._events(s) for s in SUBSTAGES},
-                "per_bar": {n: int(self.gates.get(n, 0)) for n in (*GATES, *SUBSTAGES)},
-                "blocks": dict(sorted(self.blocks.items()))}
+        present, zero when never reached. `by_scope` (only when scopes were used) has the same shape per scope."""
+        out = self._plain()
+        if self.scopes:
+            out["by_scope"] = {name: child._plain() for name, child in sorted(self.scopes.items())}
+        return out
 
 
 def active() -> bool:
@@ -62,6 +81,8 @@ def active() -> bool:
 def hit(gate: str, n: int = 1) -> None:
     if _ACTIVE is not None:
         _ACTIVE.gates[gate] += n
+        if _ACTIVE.scope is not None:
+            _ACTIVE._child().gates[gate] += n
 
 
 def unique_hit(gate: str, key) -> None:
@@ -69,11 +90,15 @@ def unique_hit(gate: str, key) -> None:
     stays true; this counts it once, under its own key (for example the MTF touch time or the LTF OCL id)."""
     if _ACTIVE is not None:
         _ACTIVE.unique.setdefault(gate, set()).add(str(key))
+        if _ACTIVE.scope is not None:
+            _ACTIVE._child().unique.setdefault(gate, set()).add(str(key))
 
 
 def block(reason: str) -> None:
     if _ACTIVE is not None:
         _ACTIVE.blocks[reason] += 1
+        if _ACTIVE.scope is not None:
+            _ACTIVE._child().blocks[reason] += 1
 
 
 @contextmanager
@@ -85,3 +110,17 @@ def collect() -> Iterator[Funnel]:
         yield _ACTIVE
     finally:
         _ACTIVE = prev
+
+
+@contextmanager
+def scope(name: str) -> Iterator[None]:
+    """Attribute every count inside the block to `name` as well as to the overall totals. No-op with no collector."""
+    if _ACTIVE is None:
+        yield
+        return
+    prev = _ACTIVE.scope
+    _ACTIVE.scope = str(name)
+    try:
+        yield
+    finally:
+        _ACTIVE.scope = prev

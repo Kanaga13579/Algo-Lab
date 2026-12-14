@@ -21,11 +21,6 @@ def minutes_since(iso_ts: str) -> float:
     return (now_utc() - datetime.fromisoformat(iso_ts)).total_seconds() / 60
 
 
-# True only inside skip_unchanged_writes() (replay). The replay state folder is throwaway, so fsync is skipped there.
-# Live code never enters that block, so live writes keep their fsync.
-_NO_FSYNC = False
-
-
 def atomic_write_text(path: Path, text: str) -> None:
     """Write to a temp file in the same folder, fsync, then rename over the target.
     A crash leaves either the old file or the new one, never a half-written file."""
@@ -36,8 +31,7 @@ def atomic_write_text(path: Path, text: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
             f.flush()
-            if not _NO_FSYNC:
-                os.fsync(f.fileno())
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -75,14 +69,12 @@ def skip_unchanged_writes():
     """Replay only. Inside this block a write whose text equals the last text this run wrote to the same file
     is skipped. The replay's state folder is private to the run, so nothing else can change the file between
     writes. Live code never enters this block."""
-    global _LAST_WRITTEN, _NO_FSYNC
+    global _LAST_WRITTEN
     prev, _LAST_WRITTEN = _LAST_WRITTEN, {}
-    prev_nf, _NO_FSYNC = _NO_FSYNC, True
     try:
         yield
     finally:
         _LAST_WRITTEN = prev
-        _NO_FSYNC = prev_nf
 
 
 def write_json(name: str, obj) -> None:

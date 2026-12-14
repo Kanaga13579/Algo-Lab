@@ -28,6 +28,10 @@ from algolab.framework.strategies.seq import funnel as F
 from algolab.framework.timeframe import TimeFrame
 
 SEQ_TYPES = ("seq_engulfing", "seq_engulfing_fail", "seq_ocl", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom")
+# The FAIL kinds place nothing until a SELL path is written and validated (plan rev 3). They stay selectable with
+# --strategies, but the default run skips them, so no replay time is spent on them.
+NO_ORDER_TYPES = ("seq_engulfing_fail", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom")
+DEFAULT_TYPES = tuple(t for t in SEQ_TYPES if t not in NO_ORDER_TYPES)
 TF_NAMES = ("M1", "M5", "M15", "M30", "H1", "H4")
 RESULTS_FILE = "seq_select_results.json"
 
@@ -124,7 +128,8 @@ def score(root: Path, base: dict, kind: str, symbol: str, combo: tuple, st: dict
     checks_ok = all(c["ok"] for c in rep["checks"])
     win_pct = round(100.0 * sum(1 for x in pnls if x > 0) / len(pnls), 1) if pnls else None
     return {"trades": len(pnls), "net": round(sum(pnls), 2), "pf": pf, "win_pct": win_pct, "checks_ok": checks_ok,
-            "funnel": gate_counts.as_dict()}
+            "funnel": gate_counts.as_dict(),
+            "trade_attr": rep.get("trade_attribution", [])}      # plan rev 3: per-trade MTF / HTF / LTF attribution
 
 
 def funnel_totals(results: dict) -> dict:
@@ -331,7 +336,10 @@ def save_results(root: Path, out: dict) -> Path:
                         "combos": [list(c) for c in st["combos"]]},
            "symbols": out["symbols"], "strategies": out.get("strategies", list(SEQ_TYPES)),
            "rows": result_rows(out["results"], out["chosen"], st),
-           "funnel": out.get("funnel", {})}
+           "funnel": out.get("funnel", {}),
+           "attribution": {k: {kk: vv for kk, vv in v.items() if kk.startswith("best") or kk in
+                               ("trades", "attributed", "unattributed", "min_trades")}
+                           for k, v in out.get("attribution", {}).items()}}
     path = Path(root) / "state" / RESULTS_FILE
     _atomic_json(path, doc)
     return path
@@ -343,7 +351,7 @@ def run(root: Path, stage_entries: bool = False, symbols=None, strategies=None, 
     st = settings(root)
     if combos is not None:
         st = {**st, "combos": check_combos(combos)}
-    kinds = list(SEQ_TYPES) if not strategies else [k for k in SEQ_TYPES if k in set(strategies)]
+    kinds = list(DEFAULT_TYPES) if not strategies else [k for k in SEQ_TYPES if k in set(strategies)]
     unknown = sorted(set(strategies or []) - set(SEQ_TYPES))
     if unknown:
         raise SelectError(f"unknown strategy: {', '.join(unknown)}")
@@ -370,11 +378,18 @@ def run(root: Path, stage_entries: bool = False, symbols=None, strategies=None, 
         with ProcessPoolExecutor(max_workers=n, initializer=_init_worker) as pool:
             scored = dict(zip(order, pool.map(_score_in_worker, jobs, chunksize=1)))
     results = {k: scored[k] for k in keys}
+    from algolab.framework import attribution as _A
+    attribution = {}
+    for kind in kinds:                                          # plan rev 3: best MTF / HTF OCL / LTF touch per strategy
+        rows = [dict(t, symbol=sym, combo="/".join(combo))
+                for (k, sym, combo), res in results.items() if k == kind and isinstance(res, dict)
+                for t in res.get("trade_attr", [])]
+        attribution[kind] = _A.summarize(rows, min_trades=st["min_trades"])
     chosen = {k: v for k, v in select(results, st).items() if k in kinds}
     entries = entries_for(chosen, st)
     added = stage(root, entries) if stage_entries else []
     out = {"symbols": syms, "strategies": kinds, "chosen": chosen, "entries": entries, "staged": added,
-           "results": results, "settings": st, "funnel": funnel_totals(results)}
+           "results": results, "settings": st, "funnel": funnel_totals(results), "attribution": attribution}
     if save:
         save_results(root, out)
     return out
@@ -416,6 +431,9 @@ def main(argv=None) -> int:
     except SelectError as e:
         print(f"refused: {e}")
         return 2
+    skipped = [k for k in NO_ORDER_TYPES if k not in r.get("strategies", [])]
+    if skipped:
+        print("not run (no SELL path, place no orders): " + ", ".join(skipped))
     for kind, rows in r["chosen"].items():
         for row in rows:
             res = row["res"]
@@ -423,6 +441,11 @@ def main(argv=None) -> int:
                   f"pf {res['pf']} net {res['net']}")
     for line in format_funnel(r["funnel"]):
         print(line)
+    from algolab.framework import attribution as _A
+    for kind, rep in r.get("attribution", {}).items():
+        print(f"{kind} attribution:")
+        for line in _A.format_lines(rep, top_n=3):
+            print("  " + line)
     print(f"staged {len(r['staged'])} of {len(r['entries'])} entries" if a.stage else "dry run: nothing written")
     return 0
 

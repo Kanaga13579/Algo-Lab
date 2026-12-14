@@ -23,6 +23,8 @@ from typing import Any, Callable
 from algolab.framework.strategies import MultiTimeframeStrategy, Strategy
 from algolab.framework.strategies.ladder.group import PositionGroup
 from algolab.framework.symbol import CandleCache
+from algolab.framework.strategies.seq import funnel as F   # gate scopes per strategy (plan rev 2, Phase 5)
+import re as _re
 
 log = logging.getLogger("algolab.bot")
 REQUIRED_ORDER_KEYS = ("lots", "sl", "tp")
@@ -44,6 +46,21 @@ async def _maybe_await(value):
     return await value if inspect.isawaitable(value) else value
 
 
+def _reason_key(why) -> str:
+    """A refusal reason with its numbers replaced by #, so "margin 12.3 exceeds ..." and "margin 15 exceeds ..." count
+    as one reason (plan rev 2, Phase 5). Long reasons are cut to 80 characters."""
+    text = str(why or "unknown")
+    return _re.sub(r"[-+]?\d[\d.,]*", "#", text)[:80]
+
+
+def _count(counts: dict, s, entry_index, symbol: str, event: str, n: int = 1) -> None:
+    """Adds n to one event counter of one (strategy, entry index, symbol). Plain dicts, so the result is JSON-ready."""
+    key = f"{s}|{entry_index}|{symbol}"
+    row = counts.setdefault(key, {})
+    row[event] = row.get(event, 0) + n
+
+
+
 @dataclass
 class Bot:
     adapter: Any                                    # Mt5Adapter, or any object with the same methods
@@ -60,6 +77,8 @@ class Bot:
     on_seen: Callable[[str], Any] | None = None     # persists a signal key before its order; may be async
     on_unseen: Callable[[str], Any] | None = None   # removes a key again after a transient refusal; may be async
     seen: set = field(default_factory=set, repr=False)
+    # Event counts per "strategy|entry_index|symbol" (plan rev 2, Phase 4). Counting only: no decision reads it.
+    event_counts: dict = field(default_factory=dict, repr=False)
     group_factory: Callable[[dict], PositionGroup | None] | None = None   # rec -> the MTF cycle's group, or None
     groups: dict = field(default_factory=dict, repr=False)               # group_id -> PositionGroup
     fills: dict = field(default_factory=dict, repr=False)                # ticket -> broker fill of a group close (A10)
@@ -207,23 +226,31 @@ class Bot:
         results: list[dict] = []
         cache = CandleCache() if candle_cache is None else candle_cache
         for s in self.strategies:
+            skey = f"{s.name}|{getattr(s, 'entry_index', None)}|{s.symbol.name}"
             try:
-                if isinstance(s, MultiTimeframeStrategy) or getattr(s, "uses_frames", False):
-                    frames = {tf: await cache.get(self.adapter, s.symbol, tf, s.count)
-                              for tf in s.timeframes}
-                    sig = s.signal_frames(frames)
-                    df = frames[s.timeframes[-1]]       # bar identity comes from the lower timeframe
-                else:
-                    df = await cache.get(self.adapter, s.symbol, s.timeframe, s.count)
-                    sig = s.signal(df)
+                with F.scope(skey):
+                    if isinstance(s, MultiTimeframeStrategy) or getattr(s, "uses_frames", False):
+                        if getattr(s, "needs_frames", True) is False:      # plan rev 3: no bars fetched, no order possible
+                            frames, df = {}, None
+                        else:
+                            frames = {tf: await cache.get(self.adapter, s.symbol, tf, s.count)
+                                      for tf in s.timeframes}
+                            df = frames[s.timeframes[-1]]   # bar identity comes from the lower timeframe
+                        sig = s.signal_frames(frames)
+                    else:
+                        df = await cache.get(self.adapter, s.symbol, s.timeframe, s.count)
+                        sig = s.signal(df)
             except Exception as e:                      # one broken strategy must not stop the rest
                 log.error("strategy %s failed: %s", s.name, e)
                 results.append({"strategy": s.name, "error": f"{type(e).__name__}: {e}"})
+                _count(self.event_counts, s.name, getattr(s, "entry_index", None), s.symbol.name, "strategy_error")
                 continue
+            _count(self.event_counts, s.name, getattr(s, "entry_index", None), s.symbol.name, "bars_evaluated")
             sigs = sig if isinstance(sig, list) else [sig]
             for one in sigs:
                 if not one:
                     continue
+                _count(self.event_counts, s.name, getattr(s, "entry_index", None), s.symbol.name, "signals")
                 bar = str(df.index[-2]) if len(df) >= 2 else str(df.index[-1])
                 if one.get("order_key"):
                     # Audit 2026-12-12: a ladder order's identity is its own key (its OCL and price), not the bar it was
@@ -236,6 +263,8 @@ class Bot:
                 # _bottom both fired. Distinct ladder children of one strategy have distinct order_keys.
                 setup = (f"setup|{s.symbol.name}|{one['side']}|{one['order_key']}" if one.get("order_key")
                          else f"setup|{s.symbol.name}|{one['side']}|{bar}")
+                if key in self.seen or (setup and setup in self.seen):
+                    _count(self.event_counts, s.name, getattr(s, "entry_index", None), s.symbol.name, "duplicate")
                 if key in self.seen:
                     continue
                 if setup and setup in self.seen:
@@ -265,6 +294,14 @@ class Bot:
                     log.error("order for %s failed: %s", key, e)
                     rec = {"strategy": s.name, "symbol": s.symbol.name, "bar": bar, "entry_index": entry_index, **one,
                            "executed": False, "error": f"{type(e).__name__}: {e}"}
+                ei = getattr(s, "entry_index", None)
+                if rec.get("executed") is True:
+                    _count(self.event_counts, s.name, ei, s.symbol.name, "executed")
+                elif "error" in rec:
+                    _count(self.event_counts, s.name, ei, s.symbol.name, "order_error")
+                else:
+                    _count(self.event_counts, s.name, ei, s.symbol.name, "refused")
+                    _count(self.event_counts, s.name, ei, s.symbol.name, "refused:" + _reason_key(rec.get("why")))
                 if self.on_signal:
                     try:
                         await _maybe_await(self.on_signal(rec))

@@ -23,7 +23,6 @@ from algolab.profile import ROOT
 CONFIG = ROOT / "config" / "connect.json"
 FILE = "connect.json"
 _run_lock = threading.Lock()
-IPC_TIMEOUT_CODES = (-10005,)  # MetaTrader5 package: the terminal did not answer in time
 
 
 class ConnectError(RuntimeError):
@@ -56,10 +55,8 @@ def _mt5_check() -> dict:
         kwargs.update(login=int(os.environ["MT5_LOGIN"]), password=os.getenv("MT5_PASSWORD", ""),
                       server=os.getenv("MT5_SERVER", ""))
     if not mt5.initialize(**kwargs):
-        code = mt5.last_error()[0]
-        return {"ok": False, "code": code,
-                "error": f"MT5 did not start or log in (code {code}). "
-                         "Check the terminal is open and the login details in Settings."}
+        return {"ok": False, "error": f"MT5 did not start or log in (code {mt5.last_error()[0]}). "
+                                      "Check the terminal is open and the login details in Settings."}
     try:
         info = mt5.account_info()
         if info is None:
@@ -149,12 +146,6 @@ def run_checks() -> dict:
             from algolab.dashboard import control
             control.ensure_mt5()
             mt5 = _child(_mt5_command(), timeout)
-            # IPC timeout (-10005): the terminal runs but does not answer. Restart it once and check again.
-            if not mt5.get("ok") and mt5.get("code") in IPC_TIMEOUT_CODES:
-                restarted = control.restart_mt5(float(cfg.get("restart_wait_seconds", 45)))
-                if not restarted.startswith("refused"):
-                    mt5 = _child(_mt5_command(), timeout)
-                mt5["restart"] = restarted
         except Exception as e:
             mt5 = {"ok": False, "error": scrub(f"MT5 terminal: {e}")[:300]}
         ff = _child([sys.executable, "-m", "algolab.live.connect", "ff"], timeout)

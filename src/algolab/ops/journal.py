@@ -56,14 +56,15 @@ def read(limit: int | None = None) -> list[dict[str, Any]]:
 
 def record_open(*, source: str, strategy: str, symbol: str, side: str, ticket: int | None,
                 lots: float, entry: float, sl: float, tp: float | None, setup: str | None = None,
-                risk: float | None = None) -> dict:
+                risk: float | None = None, attr: dict | None = None) -> dict:
     """setup: the setup a ladder child belongs to (its group_id). Children of one setup share it, so the
     entry gate's warm-up counts the setup once (see entry_gate). None for plain strategies.
     risk: the planned loss at the stop in ACCOUNT currency (lots x distance x contract size x rate). It is the
     unit of R (audit A5). None when the conversion is unknown: the trade then has no R and is not used."""
     return _append({"kind": "open", "source": source, "strategy": strategy, "symbol": symbol,
                     "side": side, "ticket": ticket, "lots": lots, "entry": entry, "sl": sl, "tp": tp,
-                    "setup": setup, "risk": None if risk is None else float(risk)})
+                    "setup": setup, "risk": None if risk is None else float(risk),
+                    "attr": attr})      # plan rev 3: MTF / HTF / LTF identity of the order (None for plain strategies)
 
 
 def _open_for(ticket) -> dict | None:

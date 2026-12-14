@@ -47,6 +47,25 @@ class AtrCache:
     last: object = None                      # newest bar time already in by_time
 
 
+def _incremental_atr(frame: pd.DataFrame, cache: "AtrCache", n: int) -> dict:
+    """ATR by bar time for a closed frame, computed only for bars newer than cache.last (plan rev 2, Phase 2).
+    Uses the tail of n+1 bars before the new ones, so the values equal a full recompute. Bars with no full ATR yet
+    (NaN) are not cached, so they are computed again once their history is there."""
+    if len(frame.index) == 0:
+        return cache.by_time
+    fresh_from = 0 if cache.last is None else int(frame.index.searchsorted(cache.last, side="right"))
+    if fresh_from < len(frame.index):
+        tail = frame.iloc[max(fresh_from - n - 1, 0):]
+        series = atr_series(tail, n).dropna()
+        series = series[series.index >= frame.index[fresh_from]]
+        cache.by_time.update({t: float(v) for t, v in series.items()})
+        cache.last = frame.index[-1]
+    return cache.by_time
+
+
+NO_SELL_PATH = "fail_kind_no_sell_path"   # block reason of the FAIL kinds (plan rev 3)
+
+
 class SeqStrategy(MultiTimeframeStrategy):
     """Base for the seq_* strategies. Subclasses set `name` and `kind`."""
 
@@ -72,9 +91,18 @@ class SeqStrategy(MultiTimeframeStrategy):
         self.exits = 0
         self.ladder: LadderContext | None = None     # set by the runner; None = no signal (fail closed)
         self.atr_cache = AtrCache()                  # the runner may share one across the strategy objects it builds
+        self.htf_atr_cache = AtrCache()              # HTF ATR, same rule; the runner shares it per (symbol, htf, period)
+
+    @property
+    def needs_frames(self) -> bool:
+        """False for the FAIL kinds: they place nothing (no SELL path yet), so the Bot does not fetch their bars."""
+        return self.kind not in Q.FAIL_KINDS
 
     def signal_frames(self, frames: dict[str, pd.DataFrame]) -> dict | list | None:
         F.hit("bars_evaluated")
+        if not self.needs_frames:                      # plan rev 3, audit rec. 3: the block is named, not silent
+            F.block(NO_SELL_PATH)
+            return None
         htf = closed(frames[self.htf])
         mtf = closed(frames[self.mtf])
         ltf = closed(frames[self.ltf])
@@ -90,6 +118,7 @@ class SeqStrategy(MultiTimeframeStrategy):
         if self.kind in Q.FAIL_KINDS:
             # Audit 2026-12-12: the fail-type setups (sequence.FAIL_KINDS) are not long setups, and this path only
             # builds BUY orders. Until a SELL path is written and validated, they place nothing (fail closed).
+            F.block(NO_SELL_PATH)
             return []
         got = mtf_touch(self.kind, mtf)
         if got is None:
@@ -126,7 +155,7 @@ class SeqStrategy(MultiTimeframeStrategy):
                  "htf_low": o.htf_low, "sizing_stop": o.stop, "atr": atr_by_time.get(ltf.index[-1]),
                  "trigger_time": str(ltf.index[-1]), "pattern": self.kind, "ocl_id": o.ocl_id, "ladder": True,
                  "atr_period": self.atr_period, "tier": o.tier,
-                 "order_key": f"{o.ocl_id}|{o.price:.6f}",
+                 "order_key": f"{o.ocl_id}|{o.price:.6f}", "attr": o.attr,
                  "group_id": f"{self.name}|{self.symbol.name}|{touch_time}|{o.tier}", "ltf": self.ltf}
                 for o in orders]
 
@@ -141,26 +170,16 @@ class SeqStrategy(MultiTimeframeStrategy):
 
     def _htf_atr_map(self, htf: pd.DataFrame) -> dict:
         """HTF ATR by HTF bar time (owner, 2026-12-12: the stop buffer uses the HTF ATR). Causal rolling mean, so a
-        bar's value uses only that bar and the ones before it. NaN (no full history yet) is left out."""
-        s = atr_series(htf, self.atr_period)
-        return {t: float(v) for t, v in s.items() if v == v}
+        bar's value uses only that bar and the ones before it. NaN (no full history yet) is left out.
+        Incremental (plan rev 2, Phase 2): the same cache rule as the LTF map, so only new HTF bars are computed."""
+        return _incremental_atr(htf, self.htf_atr_cache, self.atr_period)
 
     def _atr_map(self, ltf: pd.DataFrame) -> dict:
         """ATR by LTF bar time, from self.atr_cache. The ATR at a bar uses only that bar and the ones before it, so
         a value, once computed, never changes. Only the bars newer than the last ones cached are computed, on a
         tail that holds the atr_period bars before them: the result is the same as computing the whole series.
         Bars that have no full ATR yet (NaN) are not cached, so they are computed again once their history is there."""
-        cache, n = self.atr_cache, self.atr_period
-        if len(ltf.index) == 0:
-            return cache.by_time
-        fresh_from = 0 if cache.last is None else int(ltf.index.searchsorted(cache.last, side="right"))
-        if fresh_from < len(ltf.index):
-            tail = ltf.iloc[max(fresh_from - n - 1, 0):]
-            series = atr_series(tail, n).dropna()
-            series = series[series.index >= ltf.index[fresh_from]]
-            cache.by_time.update({t: float(v) for t, v in series.items()})
-            cache.last = ltf.index[-1]
-        return cache.by_time
+        return _incremental_atr(ltf, self.atr_cache, self.atr_period)
 
     def signal(self, df: pd.DataFrame) -> dict | None:
         raise TypeError(f"{type(self).__name__} needs three timeframes; the Bot calls signal_frames()")

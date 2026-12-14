@@ -274,8 +274,23 @@ def run_e2e(symbols: list[str], bars: int = 3000, seed: int = 7, data_dir: Path 
         spreads, commission = cost_model(symbols)
         sim = SimBroker(per, index, spreads, balance, ltf=tfs[0], commission_per_lot=commission)
         with ops_state.skip_unchanged_writes():                          # A12: private state folder, skip no-op writes
-            out = asyncio.run(run_replay(sim, symbols, cfg, pcfg, warmup))   # always explicit: never the real config/prop.json
+            from algolab.framework.strategies.seq import funnel as _F    # plan rev 2, Phase 5
+            if _F.active():                                              # an outer caller (seq_select, validate) collects
+                out = asyncio.run(run_replay(sim, symbols, cfg, pcfg, warmup))   # always explicit: never the real config/prop.json
+                funnel = None
+            else:
+                with _F.collect() as _fc:
+                    out = asyncio.run(run_replay(sim, symbols, cfg, pcfg, warmup))
+                funnel = _fc.as_dict()
         checks = check_invariants(sim, out["curve"], rules, cfg)
+        # plan rev 3: profitability by MTF level, HTF OCL and LTF touch. Opened attribution comes from the journal
+        # (this run's private state folder); the close comes from the broker trade, the exit reason from the framework.
+        from algolab.ops import journal as _journal
+        from algolab.framework import attribution as _A
+        _opens = {r.get("ticket"): r.get("attr") for r in _journal.read() if r.get("kind") == "open"}
+        _reason = {e["ticket"]: e["reason"] for e in out["events"] if e.get("ticket") is not None}
+        trade_attr = [{"ticket": t["ticket"], "attr": _opens.get(t["ticket"]), "pnl": t["pnl"], "r": t.get("r"),
+                       "reason": _reason.get(t["ticket"], t["reason"])} for t in sim.trades]
     finally:
         ops_state.STATE_DIR, alerts.send = old_state_dir, old_send
 
@@ -296,11 +311,36 @@ def run_e2e(symbols: list[str], bars: int = 3000, seed: int = 7, data_dir: Path 
         "checks": checks,
         "passed": all(c["ok"] for c in checks),
         "trade_log": sim.trades,
+        "event_counts": out.get("event_counts", {}),     # plan rev 2, Phase 4: per strategy, entry and symbol
+        "funnel": funnel,                                 # plan rev 2, Phase 5: gate funnel, overall and by_scope
+        "stages": stage_view(out.get("event_counts", {})),   # plan rev 3: a funnel for every strategy type
+        "attribution": _A.summarize(trade_attr),          # plan rev 3: best MTF / HTF OCL / LTF touch
+        "trade_attribution": trade_attr,
     }
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "e2e_report.json").write_text(json.dumps(report, indent=2, default=str))
     return report
+
+
+def stage_view(event_counts: dict) -> dict:
+    """One funnel per strategy, for every strategy type (plan rev 3, audit rec. 2). Read from the Bot's counters:
+    bars evaluated -> signals -> not a duplicate -> reached the gates -> filled. Refused counts are split by reason.
+    Units: every number here is a count of bars or of signals, never distinct events."""
+    out = {}
+    for key, row in sorted(event_counts.items()):
+        signals = int(row.get("signals", 0))
+        duplicate = int(row.get("duplicate", 0))
+        executed = int(row.get("executed", 0))
+        refused = int(row.get("refused", 0))
+        errors = int(row.get("order_error", 0))
+        reasons = {k[len("refused:"):]: int(v) for k, v in row.items() if k.startswith("refused:")}
+        out[key] = {"bars_evaluated": int(row.get("bars_evaluated", 0)), "signals": signals,
+                    "duplicate": duplicate, "reached_gates": signals - duplicate,
+                    "refused_by_gate": refused, "refusal_reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1])),
+                    "filled": executed, "order_error": errors,
+                    "strategy_error": int(row.get("strategy_error", 0))}
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -330,6 +370,27 @@ def main(argv: list[str] | None = None) -> int:
     print(f"balance: {rep['balance']['start']} -> {rep['balance']['end']}")
     for c in rep["checks"]:
         print(f"  [{'OK' if c['ok'] else 'FAIL'}] {c['name']}: {c['detail']}")
+    for key, row in (rep.get("event_counts") or {}).items():
+        print(f"  {key}: " + ", ".join(f"{k}={v}" for k, v in sorted(row.items())))
+    for key, st in (rep.get("stages") or {}).items():
+        print(f"stages {key}: bars {st['bars_evaluated']} -> signals {st['signals']} -> not duplicate {st['reached_gates']}"
+              f" -> filled {st['filled']} (refused by gate {st['refused_by_gate']}, errors {st['strategy_error']})")
+        for reason, n in st["refusal_reasons"].items():
+            print(f"    refused: {reason} = {n}")
+    if rep.get("funnel"):
+        g = rep["funnel"]
+        print("distinct events per gate (one count per setup, sweep or order):")
+        for name, n in g["gates"].items():
+            print(f"  {name:18s} {n}")
+        print("bars by first failing gate (one count per bar; catch-up orders can overlap a bar):")
+        for name, n in sorted(g["blocks"].items(), key=lambda kv: -kv[1]):
+            print(f"  {name:28s} {n}")
+        for scope_name, sub in (g.get("by_scope") or {}).items():
+            print(f"funnel {scope_name}: " + ", ".join(f"{k}={v}" for k, v in sub["gates"].items()))
+    if rep.get("attribution"):
+        from algolab.framework import attribution as _A
+        for line in _A.format_lines(rep["attribution"]):
+            print(line)
     print(f"report: {Path(args.out) / 'e2e_report.json'}")
     print("RESULT:", "PASS" if rep["passed"] else "FAIL")
     return 0 if rep["passed"] else 1

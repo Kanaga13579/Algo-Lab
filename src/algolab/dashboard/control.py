@@ -149,48 +149,6 @@ def ensure_mt5() -> str:
     return "started"
 
 
-def stop_mt5() -> str:
-    """Stops the MT5 terminal and, on Linux, its Wine server, so the next start is a clean one. Refused while a
-    framework cycle holds its lock: a terminal restart must never happen under a live cycle."""
-    if cycle_running():
-        return "refused: a framework cycle is running"
-    if sys.platform == "win32":
-        subprocess.run(["taskkill", "/IM", "terminal64.exe", "/F"], capture_output=True, timeout=30)
-        return "stopped"
-    try:
-        out = subprocess.run(["pgrep", "-f", "terminal64.exe"], capture_output=True, text=True, timeout=15).stdout
-    except (OSError, subprocess.SubprocessError):
-        out = ""
-    for pid in out.split():
-        try:
-            os.kill(int(pid), 15)
-        except (ValueError, OSError):
-            pass
-    prefix = os.getenv("MT5_WINEPREFIX", str(Path.home() / ".mt5_wine"))
-    try:
-        subprocess.run(["wineserver", "-k"], env={**os.environ, "WINEPREFIX": prefix},
-                       capture_output=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return "stopped"
-
-
-def restart_mt5(wait_seconds: float) -> str:
-    """Stops the MT5 terminal, then starts it again. Used when the terminal is up but does not answer (IPC
-    timeout): the process exists, so ensure_mt5 alone would leave the hung terminal in place."""
-    import time
-    stopped = stop_mt5()
-    if stopped.startswith("refused"):
-        return stopped
-    deadline = time.monotonic() + 15
-    while mt5_running() and time.monotonic() < deadline:
-        time.sleep(1)
-    started = ensure_mt5()
-    if started == "started":
-        time.sleep(max(0.0, wait_seconds))
-    return started
-
-
 def cycle_pause_seconds() -> int:
     """Seconds between cycles while Start runs them (config/dashboard.json cycle_pause_seconds, at least 60)."""
     try:
