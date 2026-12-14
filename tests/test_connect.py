@@ -90,3 +90,49 @@ def test_api_connect_routes(owner_account, monkeypatch, tmp_path):
     body = client.post("/api/connect").json()
     assert body["result"]["mt5"]["ok"] is True
     assert client.get("/api/connect").json()["result"]["forex_factory"]["ok"] is True
+
+
+def _run_with(monkeypatch, children, restart_result="started"):
+    """Runs run_checks with scripted child answers; never starts MT5, never writes state."""
+    from algolab.dashboard import control
+    from algolab.ops import state as st
+    calls = {"restart": 0, "child": 0}
+    answers = list(children)
+
+    def fake_child(cmd, timeout):
+        calls["child"] += 1
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    def fake_restart(wait):
+        calls["restart"] += 1
+        return restart_result
+
+    monkeypatch.setattr(connect, "_child", fake_child)
+    monkeypatch.setattr(control, "restart_mt5", fake_restart)
+    monkeypatch.setattr(control, "ensure_mt5", lambda: "running")
+    monkeypatch.setattr(st, "write_json", lambda *a, **k: None)
+    return connect.run_checks(), calls
+
+
+def test_ipc_timeout_restarts_the_terminal_once_and_retries(monkeypatch):
+    timeout = {"ok": False, "code": -10005, "error": "MT5 did not start or log in (code -10005)."}
+    good = {"ok": True, "login": 1}
+    result, calls = _run_with(monkeypatch, [timeout, good, {"ok": True, "page": "x"}])
+    assert result["mt5"]["ok"] is True and result["mt5"]["restart"] == "started"
+    assert calls["restart"] == 1
+
+
+def test_a_refused_restart_is_not_retried(monkeypatch):
+    timeout = {"ok": False, "code": -10005, "error": "MT5 did not start or log in (code -10005)."}
+    result, calls = _run_with(monkeypatch, [timeout, {"ok": True, "page": "x"}],
+                              restart_result="refused: a framework cycle is running")
+    assert result["mt5"]["ok"] is False
+    assert result["mt5"]["restart"].startswith("refused")
+    assert calls["restart"] == 1 and calls["child"] == 2  # one MT5 check, one Forex Factory check
+
+
+def test_other_mt5_errors_do_not_restart_the_terminal(monkeypatch):
+    auth = {"ok": False, "code": -6, "error": "MT5 did not start or log in (code -6)."}
+    result, calls = _run_with(monkeypatch, [auth, {"ok": True, "page": "x"}])
+    assert result["mt5"]["ok"] is False and "restart" not in result["mt5"]
+    assert calls["restart"] == 0
