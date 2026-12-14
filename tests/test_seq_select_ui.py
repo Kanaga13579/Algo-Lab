@@ -230,3 +230,14 @@ def test_annotate_shows_not_staged_and_staged_states(root, monkeypatch):
     assert rows["EURUSD"]["can_enable"] is False                                            # not validated yet
     assert rows["GBPUSD"]["framework"] == "not staged" and rows["GBPUSD"]["can_enable"] is False
     assert rows["EURUSD"]["live_trades"] == 0
+
+
+# ---------- Seq select page: dropdown panels are not clipped ----------
+
+def test_seq_controls_card_does_not_clip_dropdown_panels():
+    """.pn is overflow:hidden. The dropdown panels are absolutely positioned inside the controls card, so that card
+    must be overflow:visible or the lower part of every symbol, strategy and timeframe list is unreachable."""
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "src/algolab/dashboard/templates/discovery.html").read_text(encoding="utf-8")
+    assert '<section class="pn seqctl">' in html
+    assert ".seqctl{overflow:visible}" in html
