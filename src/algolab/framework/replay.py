@@ -109,8 +109,12 @@ class SimBroker:
         # largest cost). Same frame as before: the last `count` closed-or-forming bars up to pos.
         rows = df.iloc[max(pos + 1 - count, 0): pos + 1].copy()
         o = float(df["open"].iloc[pos])
-        hlc = [rows.columns.get_loc(c) for c in ("high", "low", "close")]
-        rows.iloc[-1, hlc] = o                        # the forming bar: its open is the only known price
+        # The forming bar: its open is the only known price. Column positions are looked up in the frame's own
+        # column order, and the three values are set with .iat (same frame content as the old .iloc list write).
+        cols = rows.columns
+        last = len(rows) - 1
+        for c in ("high", "low", "close"):
+            rows.iat[last, cols.get_loc(c)] = o
         return rows
 
     def market_order(self, symbol: str, side: str, lots: float, sl: float, tp: float,

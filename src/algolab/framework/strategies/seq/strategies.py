@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from algolab.backtest.engine import atr as atr_series
@@ -55,12 +56,34 @@ def _incremental_atr(frame: pd.DataFrame, cache: "AtrCache", n: int) -> dict:
         return cache.by_time
     fresh_from = 0 if cache.last is None else int(frame.index.searchsorted(cache.last, side="right"))
     if fresh_from < len(frame.index):
-        tail = frame.iloc[max(fresh_from - n - 1, 0):]
-        series = atr_series(tail, n).dropna()
-        series = series[series.index >= frame.index[fresh_from]]
-        cache.by_time.update({t: float(v) for t, v in series.items()})
+        start = max(fresh_from - n - 1, 0)
+        vals, pos = _atr_tail_numpy(frame, start, n)
+        keep = pos >= fresh_from
+        times = frame.index[pos[keep]]
+        cache.by_time.update({t: float(v) for t, v in zip(times, vals[keep])})
         cache.last = frame.index[-1]
     return cache.by_time
+
+
+def _atr_tail_numpy(frame: pd.DataFrame, start: int, n: int):
+    """Simple-average ATR (same definition as backtest.engine.atr) for frame rows start.. end, in numpy.
+    Returns (values, row positions) for the rows that have a full n-bar window inside this tail. The true range of
+    the first row of the tail has no previous close here, so it is not used for any window that is returned
+    (the callers pass one bar more than the bars they keep). Avoids pandas overhead on each small call."""
+    h = frame["high"].to_numpy(dtype=float)[start:]
+    lo = frame["low"].to_numpy(dtype=float)[start:]
+    c = frame["close"].to_numpy(dtype=float)[start:]
+    m = len(c)
+    if m < n + 1:
+        return np.empty(0), np.empty(0, dtype=int)
+    prev_c = np.empty(m)
+    prev_c[0] = np.nan
+    prev_c[1:] = c[:-1]
+    tr = np.fmax(h - lo, np.fmax(np.abs(h - prev_c), np.abs(lo - prev_c)))   # fmax ignores NaN, as pandas max does
+    windows = np.lib.stride_tricks.sliding_window_view(tr, n)                 # window k covers rows k..k+n-1
+    vals = windows.mean(axis=1)
+    rows = np.arange(n - 1, m) + start                                         # frame row where each window ends
+    return vals, rows
 
 
 NO_SELL_PATH = "fail_kind_no_sell_path"   # block reason of the FAIL kinds (plan rev 3)
