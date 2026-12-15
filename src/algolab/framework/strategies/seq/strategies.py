@@ -118,14 +118,12 @@ class SeqStrategy(MultiTimeframeStrategy):
 
     @property
     def needs_frames(self) -> bool:
-        """False for the FAIL kinds: they place nothing (no SELL path yet), so the Bot does not fetch their bars."""
-        return self.kind not in Q.FAIL_KINDS
+        """True for every seq kind. The FAIL kinds are BUY setups (owner, 2026-12-15): they use the same BUY funnel
+        as seq_engulfing and seq_ocl. No SELL order is built for any kind (see _ladder_signals)."""
+        return True
 
     def signal_frames(self, frames: dict[str, pd.DataFrame]) -> dict | list | None:
         F.hit("bars_evaluated")
-        if not self.needs_frames:                      # plan rev 3, audit rec. 3: the block is named, not silent
-            F.block(NO_SELL_PATH)
-            return None
         htf = closed(frames[self.htf])
         mtf = closed(frames[self.mtf])
         ltf = closed(frames[self.ltf])
@@ -138,11 +136,8 @@ class SeqStrategy(MultiTimeframeStrategy):
         """One BUY per order the ladder places on the newest closed LTF bar. Empty list = nothing (fail closed).
         The broker stop is the HTF L (plan 6.5); the lots come from the ladder book."""
         lc = self.ladder
-        if self.kind in Q.FAIL_KINDS:
-            # Audit 2026-12-12: the fail-type setups (sequence.FAIL_KINDS) are not long setups, and this path only
-            # builds BUY orders. Until a SELL path is written and validated, they place nothing (fail closed).
-            F.block(NO_SELL_PATH)
-            return []
+        # Every order built here is a BUY (the orders list below hard-codes side BUY). There is no SELL path, so no
+        # SELL order can come out of this function for any kind.
         got = mtf_touch(self.kind, mtf)
         if got is None:
             F.block("no_mtf_setup")

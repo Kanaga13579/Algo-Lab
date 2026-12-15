@@ -217,16 +217,20 @@ def test_stop_table_names_the_htf_ocl_that_was_stopped():
 
 # ---- Plan rev 3, audit recommendations ----
 
-def test_fail_kind_block_is_named_and_fetches_no_bars():
+def test_fail_kinds_fetch_bars_and_are_gated_by_the_ladder_context():
+    """Owner, 2026-12-15: the fail kinds are BUY setups. They fetch bars like the other seq kinds, and with no ladder
+    context the funnel stops at the named gate (no_ladder), not at the old sell-path block."""
+    import pandas as pd
     from algolab.framework.strategies.seq import funnel as FF
-    from algolab.framework.strategies.seq.strategies import NO_SELL_PATH, SeqOclSellFailTop
-    from algolab.framework.symbol import CandleCache  # noqa: F401
+    from algolab.framework.strategies.seq.strategies import SeqOclSellFailTop
     st = SeqOclSellFailTop("EURUSD", htf="H1", mtf="M15", ltf="M5")
-    assert st.needs_frames is False
+    assert st.needs_frames is True
+    empty = pd.DataFrame(columns=["open", "high", "low", "close"], index=pd.DatetimeIndex([]))
+    frames = {"H1": empty, "M15": empty, "M5": empty}
     with FF.collect() as fc:
-        assert st.signal_frames({}) is None           # no frames passed, none needed
+        assert st.signal_frames(frames) is None
     d = fc.as_dict()
-    assert d["gates"]["bars_evaluated"] == 1 and d["blocks"] == {NO_SELL_PATH: 1}
+    assert d["gates"]["bars_evaluated"] == 1 and d["blocks"] == {"no_ladder": 1}
 
 
 def test_stage_view_reconciles_for_every_strategy():

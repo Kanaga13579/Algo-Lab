@@ -233,6 +233,34 @@ class _LtfRun:
         self.done = False
         self.events: List[Tuple] = []
         self.tree: List[Tuple] = []
+        # Every LTF bar this run has read, in order (o, h, l, c). A kept run is resumed only if the frame still holds
+        # these same bars: the key holds the setup's inputs, not the bars, so a different LTF frame must not reuse it.
+        self._buf = np.empty((0, 4))
+        self._n = 0
+
+    def keep(self, ltf: pd.DataFrame, start: int) -> None:
+        """Remember the bars of ltf from position `start` to the newest (the bars advance() just read)."""
+        o, h, l, c = _arrays(ltf)
+        k = len(ltf) - start
+        if k <= 0:
+            return
+        need = self._n + k
+        if need > len(self._buf):
+            grown = np.empty((max(need, 2 * len(self._buf), 64), 4))
+            grown[:self._n] = self._buf[:self._n]
+            self._buf = grown
+        self._buf[self._n:need] = np.column_stack((o[start:], h[start:], l[start:], c[start:]))
+        self._n = need
+
+    def matches(self, ltf: pd.DataFrame, last_pos: int) -> bool:
+        """True when frame rows 0..last_pos are exactly the last last_pos + 1 bars this run read."""
+        k = last_pos + 1
+        if k > self._n:
+            return False
+        o, h, l, c = _arrays(ltf)
+        b = self._buf[self._n - k: self._n]
+        return all(np.array_equal(b[:, j], arr[:k], equal_nan=True)
+                   for j, arr in enumerate((o, h, l, c)))
 
     def advance(self, ltf: pd.DataFrame, start: int) -> None:
         """Processes the bars of ltf from position `start` to the newest. Bars before the key time are skipped."""
@@ -322,12 +350,16 @@ def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_
     run = _LTF_RUNS.get(key)
     if run is not None and run.last_t is not None and ltf.index[-1] >= run.last_t:
         pos = int(ltf.index.get_indexer([run.last_t])[0])
-        if pos >= 0:                               # the frame still holds the last bar processed: go on from there
+        # Resume only if the frame still holds the last bar processed AND the bars before it are the same bars the run
+        # read. Otherwise (a different LTF frame under the same setup key) the run is rebuilt from this frame.
+        if pos >= 0 and run.matches(ltf, pos):
             _LTF_RUNS.move_to_end(key)
             run.advance(ltf, pos + 1)
+            run.keep(ltf, pos + 1)
             return run
     run = _LtfRun(after_time, htf_low, htf_inval_time, mtf_inval_time)
     run.advance(ltf, 0)
+    run.keep(ltf, 0)
     _LTF_RUNS[key] = run
     _LTF_RUNS.move_to_end(key)
     while len(_LTF_RUNS) > _LTF_SLOTS:
