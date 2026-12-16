@@ -126,12 +126,12 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                   htf_atr_by_time: Optional[Dict[object, float]] = None,
                   target_rr: Optional[float] = None,
                   trail_enabled: bool = True, catch_up_bars: int = 1,
-                  catch_up_max_atr: float = 0.5) -> List[Order]:
+                  catch_up_max_atr: float = 0.5, sweep: bool = True) -> List[Order]:
     """Orders placed on the newest closed LTF bar by the ladder. Empty list = nothing to place (fail closed).
 
     Each order carries its MTF entry tier. An aggressive order needs a fixed RR target (target_rr); a conservative
     order needs the trailing stop. An order whose exit rule is not configured is refused before any broker action."""
-    ev = C.run(kind, mtf, htf, ltf)
+    ev = C.run(kind, mtf, htf, ltf, sweep_on=sweep)
     if ev is None:
         F.block("no_htf_sweep")
         return []

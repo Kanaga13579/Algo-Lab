@@ -451,6 +451,8 @@ setInterval(()=>{$('clk').textContent=new Date().toLocaleTimeString('en-GB')+' L
   </tbody></table>
   <div style="margin-top:10px"><b class="c">Hilega-Milega filter</b> <span class="tip" title="Momentum check on the MTF closed bars: a BUY needs RSI above its EMA. On = applied (the default). Off = no momentum check for that strategy. Turning it on or off makes the last validation stale.">*</span> <span class="d">per strategy</span>
    <div id="setuphm" style="margin-top:6px;display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center"></div></div>
+  <div style="margin-top:10px"><b class="c">HTF sweep rule</b> <span class="tip" title="On = the HTF swing low must be swept before the HTF OCL is used (the default). Off = no sweep: the HTF OCL search starts at the MTF touch, as for the ocl_bottom kind. Turning it on or off makes the last validation stale.">*</span> <span class="d">per strategy</span>
+   <div id="setupsweep" style="margin-top:6px;display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center"></div></div>
   <div style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="d">Peg top-up attempts</span><input id="setuppeg" type="number" min="1" step="1" style="background:var(--bg);color:var(--tx);border:1px solid var(--ln);padding:2px;width:80px"><button class="nav-btn" id="setuppegsave">Save top-up</button><span class="tip" title="How many cycles an unfilled entry remainder is re-sent before it is dropped.">*</span></div>
   <div class="note" id="setupmsg"></div>
   <div class="note"><span class="tip" title="Saving MTF, HTF, LTF or risk makes the last validation stale, so trading stays stopped until algolab validate runs again. Saved values are read by the next cycle.">*</span></div>
@@ -466,24 +468,24 @@ setInterval(()=>{$('clk').textContent=new Date().toLocaleTimeString('en-GB')+' L
  function setCons(){const a=Number($('setupaggr').value);$('setupcons').textContent=Number.isFinite(a)&&$('setupaggr').value!==''?(100-a).toFixed(0)+'%':'–'}
  $('setupaggr').addEventListener('input',setCons);
  async function loadAggr(){const r=await fetch('api/personal');const j=await r.json();if(!r.ok)throw new Error(j.detail||r.status);const v=j.rules;aggrLoaded=Number(v.aggressive_share_pct);const i=$('setupaggr');i.min=v.aggressive_share_min_pct;i.max=v.aggressive_share_max_pct;i.value=aggrLoaded;$('setupaggrrange').textContent='allowed '+v.aggressive_share_min_pct+'–'+v.aggressive_share_max_pct+'%';setCons()}
-let hmState={};
-function renderHm(map){hmState={...map};const box=$('setuphm');box.innerHTML='';
+let gateState={hm_gate:{},htf_sweep_gate:{}};
+function renderGates(key,boxId,map){gateState[key]={...map};const box=$(boxId);box.innerHTML='';
  Object.keys(map).sort().forEach(name=>{
    const lab=document.createElement('span');lab.textContent=name;lab.style.fontFamily='monospace';
    const b=document.createElement('button');b.className='nav-btn';b.dataset.name=name;
-   const paint=()=>{b.textContent=hmState[name]?'On':'Off';b.style.opacity=hmState[name]?'1':'0.55'};
-   b.addEventListener('click',()=>{hmState[name]=!hmState[name];paint()});
+   const paint=()=>{b.textContent=gateState[key][name]?'On':'Off';b.style.opacity=gateState[key][name]?'1':'0.55'};
+   b.addEventListener('click',()=>{gateState[key][name]=!gateState[key][name];paint()});
    paint();box.appendChild(lab);box.appendChild(b);
  });
  if(!Object.keys(map).length){box.textContent='No seq strategies in framework.json.'}
 }
-function fill(j){opts($('setupmtf'),TFS,j.mtf);renderHm(j.hm_gate||{});opts($('setuphtf'),TFS,j.htf);opts($('setupltf'),TFS,j.ltf);$('setuprisk').value=j.risk_pct;$('setuprisk').max=j.risk_cap_pct;$('setupcap').textContent='max '+j.risk_cap_pct+'%'}
+function fill(j){opts($('setupmtf'),TFS,j.mtf);renderGates('hm_gate','setuphm',j.hm_gate||{});renderGates('htf_sweep_gate','setupsweep',j.htf_sweep_gate||{});opts($('setuphtf'),TFS,j.htf);opts($('setupltf'),TFS,j.ltf);$('setuprisk').value=j.risk_pct;$('setuprisk').max=j.risk_cap_pct;$('setupcap').textContent='max '+j.risk_cap_pct+'%'}
  async function load(){try{const r=await fetch('api/setup');const j=await r.json();if(!r.ok)throw new Error(j.detail||r.status);fill(j);msg('');orderCheck()}catch(e){msg('Could not load trade setup: '+e.message,'r')}try{await loadAggr()}catch(e){msg('Could not load aggressive share: '+e.message,'r')}}
  async function loadPeg(){try{const j=await (await fetch('api/settings')).json();$('setuppeg').value=j.peg_topup_attempts==null?'':j.peg_topup_attempts}catch(e){}}
  function open(){$('setupmodal').style.display='flex';load();loadPeg()}
  function close(){$('setupmodal').style.display='none'}
  async function save(){
-  const body={htf:$('setuphtf').value,mtf:$('setupmtf').value,ltf:$('setupltf').value,risk_pct:Number($('setuprisk').value),hm_gate:hmState};
+  const body={htf:$('setuphtf').value,mtf:$('setupmtf').value,ltf:$('setupltf').value,risk_pct:Number($('setuprisk').value),hm_gate:gateState.hm_gate,htf_sweep_gate:gateState.htf_sweep_gate};
   const aggrNow=$('setupaggr').value===''?null:Number($('setupaggr').value);
   $('setupsave').disabled=true;
   try{
@@ -499,7 +501,7 @@ function fill(j){opts($('setupmtf'),TFS,j.mtf);renderHm(j.hm_gate||{});opts($('s
    }
    await load();
    document.dispatchEvent(new Event('neural:refresh'));
-   msg('Saved: '+j.written.join(', ')+'.'+extra+(j.needs_validate?' MTF, HTF, LTF, risk or Hilega-Milega changed. Run algolab validate before trading resumes.':''),j.needs_validate?'a':'g');
+   msg('Saved: '+j.written.join(', ')+'.'+extra+(j.needs_validate?' MTF, HTF, LTF, risk, Hilega-Milega or HTF sweep changed. Run algolab validate before trading resumes.':''),j.needs_validate?'a':'g');
   }catch(e){msg('Save failed: '+e.message,'r')}
   finally{$('setupsave').disabled=false}
  }

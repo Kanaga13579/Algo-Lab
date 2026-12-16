@@ -266,3 +266,9 @@ def test_hm_off_skips_the_momentum_check_entirely(monkeypatch):
     s = ladder_strat("seq_engulfing")
     s.hm_gate = False
     s.signal_frames(frames_)                 # must not raise
+
+
+def test_htf_sweep_switch_defaults_on_and_rejects_a_non_bool():
+    assert strat("seq_engulfing").htf_sweep_gate is True
+    with pytest.raises(ValueError):
+        strat("seq_engulfing", htf_sweep_gate="off")

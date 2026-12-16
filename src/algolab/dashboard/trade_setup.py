@@ -63,9 +63,17 @@ def _seq_entries(fw: dict) -> list[dict]:
     return [e for e in fw.get("strategies", []) if str(e.get("type", "")).startswith(SEQ_PREFIX)]
 
 
+# Per-strategy on/off switches (one map each). Missing key in a strategy's params = on, the behaviour before the switch.
+GATE_KEYS = ("hm_gate", "htf_sweep_gate")
+
+
+def gate_map(fw: dict, key: str) -> dict:
+    """{strategy type: True/False} for every seq_* strategy, for one switch key."""
+    return {e["type"]: bool((e.get("params") or {}).get(key, True)) for e in _seq_entries(fw)}
+
+
 def hm_gate_map(fw: dict) -> dict:
-    """{strategy type: True/False} for every seq_* strategy. Missing key = on (the behaviour before the switch)."""
-    return {e["type"]: bool((e.get("params") or {}).get("hm_gate", True)) for e in _seq_entries(fw)}
+    return gate_map(fw, "hm_gate")
 
 
 def risk_cap_pct(ops: dict) -> float:
@@ -90,7 +98,8 @@ def read_setup(root: Path = ROOT) -> dict:
         "ltf": params.get("ltf"),
         "risk_pct": round(float(fw["risk_per_trade"]) * 100, 4),
         "risk_cap_pct": risk_cap_pct(ops),
-        "hm_gate": hm_gate_map(fw),
+        "hm_gate": gate_map(fw, "hm_gate"),
+        "htf_sweep_gate": gate_map(fw, "htf_sweep_gate"),
     }
 
 
@@ -105,17 +114,19 @@ def validate_setup(s: dict, root: Path = ROOT) -> list[str]:
         if not (TF_MINUTES[mtf] > TF_MINUTES[htf] > TF_MINUTES[ltf]):
             errs.append("Timeframes must go MTF > HTF > LTF (e.g. D1, H4, M15)")
 
-    hm = s.get("hm_gate")
-    if hm is not None:
-        known = set(hm_gate_map(_load(Path(root) / "config" / "framework.json")))
-        if not isinstance(hm, dict):
-            errs.append("Hilega-Milega switches must be a map of strategy to on/off")
-        else:
-            for name, val in hm.items():
-                if name not in known:
-                    errs.append(f"{name} is not a seq strategy in framework.json")
-                elif not isinstance(val, bool):
-                    errs.append(f"Hilega-Milega for {name} must be on or off")
+    for key in GATE_KEYS:
+        req = s.get(key)
+        if req is None:
+            continue
+        known = set(gate_map(_load(Path(root) / "config" / "framework.json"), key))
+        if not isinstance(req, dict):
+            errs.append(f"{key} switches must be a map of strategy to on/off")
+            continue
+        for name, val in req.items():
+            if name not in known:
+                errs.append(f"{name} is not a seq strategy in framework.json")
+            elif not isinstance(val, bool):
+                errs.append(f"{key} for {name} must be on or off")
 
     risk = s.get("risk_pct")
     cap = risk_cap_pct(_load(Path(root) / "config" / "ops.json"))
@@ -148,8 +159,8 @@ def _audit_setup(before: dict, after: dict) -> None:
             f.write(json.dumps({"ts": ts_now, "field": field, "old": old, "new": new}) + "\n")
 
 
-def _audit_hm(before: dict, after: dict) -> None:
-    """One audit row per strategy whose Hilega-Milega switch changed (state/setup_changes.jsonl)."""
+def _audit_gates(key: str, before: dict, after: dict) -> None:
+    """One audit row per strategy whose switch for `key` changed (state/setup_changes.jsonl)."""
     rows = [(k, before.get(k), after.get(k)) for k in sorted(set(before) | set(after)) if before.get(k) != after.get(k)]
     if not rows:
         return
@@ -157,7 +168,7 @@ def _audit_hm(before: dict, after: dict) -> None:
     ts_now = datetime.now(timezone.utc).isoformat()
     with (st.STATE_DIR / "setup_changes.jsonl").open("a", encoding="utf-8") as f:
         for name, old, new in rows:
-            f.write(json.dumps({"ts": ts_now, "field": f"hm_gate:{name}", "old": old, "new": new}) + "\n")
+            f.write(json.dumps({"ts": ts_now, "field": f"{key}:{name}", "old": old, "new": new}) + "\n")
 
 
 def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
@@ -170,7 +181,7 @@ def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
     if not allow_writes:
         raise SetupError("Saving is disabled. Set DASH_ALLOW_WRITES=true to allow it.")
     clean = {"htf": s.get("htf"), "mtf": s.get("mtf"), "ltf": s.get("ltf"), "risk_pct": s.get("risk_pct"),
-             "hm_gate": s.get("hm_gate")}
+             **{k: s.get(k) for k in GATE_KEYS}}
     errs = validate_setup(clean, root)
     if errs:
         raise SetupError("; ".join(errs))
@@ -193,11 +204,12 @@ def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
     risk_frac = round(clean["risk_pct"] / 100, 6)
     fw = _load(fw_path)
     fw["risk_per_trade"] = risk_frac
-    hm_req = clean["hm_gate"]
-    if hm_req is not None:
-        for e in _seq_entries(fw):
-            if e["type"] in hm_req:
-                e.setdefault("params", {})["hm_gate"] = bool(hm_req[e["type"]])
+    for key in GATE_KEYS:
+        req = clean[key]
+        if req is not None:
+            for e in _seq_entries(fw):
+                if e["type"] in req:
+                    e.setdefault("params", {})[key] = bool(req[e["type"]])
     live = _load(live_path)
     live["risk_per_trade"] = risk_frac
 
@@ -207,11 +219,12 @@ def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
 
     after = read_setup(root)
     _audit_setup(before, after)
-    _audit_hm(before["hm_gate"], after["hm_gate"])
+    for key in GATE_KEYS:
+        _audit_gates(key, before[key], after[key])
     if pending is not None:                  # the request is audited against the set it would replace
         _audit_setup({k: active[k] for k in ("htf", "mtf", "ltf")}, {k: pending[k] for k in ("htf", "mtf", "ltf")})
     risk_changed = before["risk_pct"] != after["risk_pct"]
-    hm_changed = before["hm_gate"] != after["hm_gate"]
+    gates_changed = any(before[k] != after[k] for k in GATE_KEYS)
     return {"written": [p.relative_to(root).as_posix() for p in (fw_path, live_path)],
-            "needs_validate": bool(risk_changed or pending or hm_changed),
+            "needs_validate": bool(risk_changed or pending or gates_changed),
             "timeframe_pending": pending}

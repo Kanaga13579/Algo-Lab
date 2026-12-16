@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from algolab.framework.strategies.seq import patterns as P
@@ -57,9 +58,9 @@ def setup_touch_from(mtf: pd.DataFrame, kind: str, end: int) -> Optional[int]:
     return tf
 
 
-def all_setups(mtf: pd.DataFrame, kind: str):
-    """Every completed MTF setup in the frame as (end_index, level), newest first (audit 2026-12-12: MTF setups
-    stay live until they invalidate, so every one is needed, not only the newest)."""
+def all_setups_scalar(mtf: pd.DataFrame, kind: str):
+    """Reference implementation: every completed MTF setup, one bar at a time with the scalar pattern rules. Kept
+    to test the vectorised all_setups against it (tests/test_seq_vector_patterns.py). Same output."""
     mo, _, _, mc = _arrays(mtf)
     n_m = len(mtf) - 1
     if kind in ("egpattern_open", "egpattern_body"):
@@ -84,6 +85,72 @@ def all_setups(mtf: pd.DataFrame, kind: str):
                 yield m, float(fail["level"])
         return
     raise ValueError(f"unknown setup kind {kind!r}")
+
+
+def _candidates(mtf: pd.DataFrame, kind: str) -> list:
+    """(end, level) of every completed MTF setup, newest first. Vectorised (2026-12-16): each pattern rule is a
+    boolean mask over the whole frame, built from the same comparisons, in the same order and with the same
+    arithmetic as the scalar rules in patterns.py, so the result is the same as all_setups_scalar."""
+    o, h, l, c = _arrays(mtf)
+    n = len(mtf)
+    if n < 3:
+        return []
+    rng = h - l
+    with np.errstate(divide="ignore", invalid="ignore"):
+        body = np.abs(c - o) / rng
+    bo = (rng > 0) & (body > P.BODY_MIN)                 # _body_over_half, for every bar
+    red = c < o
+    green = c > o
+    if kind in ("egpattern_open", "egpattern_body"):
+        # is_red_green_engulf(j) for j in 1..n-1; yielded for j in n_m-1 .. 1 (descending)
+        ok = np.zeros(n, dtype=bool)
+        j = np.arange(1, n)
+        ok[1:] = (red[j - 1] & green[j] & bo[j - 1] & bo[j] & (c[j] > h[j - 1]))
+        idx = np.flatnonzero(ok[: n - 1])[::-1]
+        idx = idx[idx >= 1]
+        if kind == "egpattern_open":
+            return list(zip(idx.tolist(), o[idx - 1].astype(float).tolist()))
+        lev = np.maximum(np.maximum(o[idx - 1], c[idx - 1]), np.maximum(o[idx], c[idx]))
+        return list(zip(idx.tolist(), lev.astype(float).tolist()))
+    # m runs over n_m-1 .. 2 (descending) for the OCL kinds
+    m = np.arange(n)
+    if kind == "ocl_key":
+        ok3 = np.zeros(n, dtype=bool)
+        ok4 = np.zeros(n, dtype=bool)
+        mm = m[2:]
+        ok3[2:] = (red[mm - 2] & red[mm - 1] & green[mm] & (c[mm] > o[mm - 1]))
+        mm4 = m[3:]
+        is_rrg4 = red[mm4 - 3] & red[mm4 - 2] & green[mm4 - 1]
+        ok4[3:] = is_rrg4 & ~(c[mm4 - 1] > o[mm4 - 2]) & (c[mm4] > o[mm4 - 2])
+        ok4 &= ~ok3
+        # m = n_m-1 .. 2, descending. The 3-candle key wins over the 4-candle key on the same bar.
+        ends = np.flatnonzero((ok3 | ok4)[2: n - 1])[::-1] + 2
+        lev = np.where(ok3, np.concatenate(([0.0], o[:-1])), np.concatenate(([0.0], c[:-1])))
+        return list(zip(ends.tolist(), lev[ends].astype(float).tolist()))
+    if kind in ("ocl_top", "ocl_bottom"):
+        out = []
+        ok = np.zeros(n, dtype=bool)
+        mm = m[2:]
+        # shape (owner 2026-12-16): C1 green (a = m-2), C2 green (b = m-1), C3 red (m), C3 closes below C2's open
+        shape = green[mm - 2] & green[mm - 1] & red[mm] & (c[mm] < o[mm - 1])
+        if kind == "ocl_top":
+            ok[2:] = shape & bo[mm - 1] & bo[mm]
+            lev = np.maximum(np.maximum(o[mm - 1], c[mm - 1]), np.maximum(o[mm], c[mm]))
+        else:
+            ok[2:] = shape & bo[mm - 1] & bo[mm]
+            lev = np.minimum(np.minimum(np.minimum(o[mm - 2], c[mm - 2]), np.minimum(o[mm - 1], c[mm - 1])),
+                             np.minimum(o[mm], c[mm]))
+        levels = np.full(n, np.nan)
+        levels[2:] = lev
+        ends = np.flatnonzero(ok[2: n - 1])[::-1] + 2   # m = n_m-1 .. 2, descending
+        return list(zip(ends.tolist(), levels[ends].astype(float).tolist()))
+    raise ValueError(f"unknown setup kind {kind!r}")
+
+
+def all_setups(mtf: pd.DataFrame, kind: str):
+    """Every completed MTF setup in the frame as (end_index, level), newest first (audit 2026-12-12: MTF setups
+    stay live until they invalidate, so every one is needed, not only the newest)."""
+    yield from _candidates(mtf, kind)
 
 
 def newest_setup(mtf: pd.DataFrame, kind: str) -> Optional[tuple]:

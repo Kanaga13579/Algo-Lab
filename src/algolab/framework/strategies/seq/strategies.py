@@ -96,7 +96,8 @@ class SeqStrategy(MultiTimeframeStrategy):
 
     def __init__(self, symbol, htf: str = "H1", mtf: str = "M15", ltf: str = "M5", count: int = 300,
                  atr_period: int = 14, sizing_stop_buffer_pct: float = 0.05,
-                 hm_rsi_period: int = 9, hm_ema_period: int = 3, hm_gate: bool = True, catch_up_bars: int = 1,
+                 hm_rsi_period: int = 9, hm_ema_period: int = 3, hm_gate: bool = True,
+                 htf_sweep_gate: bool = True, catch_up_bars: int = 1,
                  catch_up_max_atr: float = 0.5, sl_atr_mult: float = 0.5, broker_atr_mult: float = 1.0, **extra):
         super().__init__(symbol, ltf, count, htf=htf, mtf=mtf, ltf=ltf, atr_period=atr_period,
                          sizing_stop_buffer_pct=sizing_stop_buffer_pct, **extra)
@@ -111,6 +112,11 @@ class SeqStrategy(MultiTimeframeStrategy):
         if not isinstance(hm_gate, bool):
             raise ValueError(f"hm_gate must be true or false, got {hm_gate!r}")
         self.hm_gate = hm_gate
+        # HTF sweep switch (owner, 2026-12-16, Trade setup). True = the sweep rule applies (the default and the
+        # behaviour before the switch). False = the HTF OCL search starts at the MTF touch. Only a real bool is accepted.
+        if not isinstance(htf_sweep_gate, bool):
+            raise ValueError(f"htf_sweep_gate must be true or false, got {htf_sweep_gate!r}")
+        self.htf_sweep_gate = htf_sweep_gate
         self.catch_up_bars = int(catch_up_bars)     # newest closed bar plus this many - 1 earlier bars (audit 2026-12-12)
         self.catch_up_max_atr = float(catch_up_max_atr)
         self.sl_atr_mult = float(sl_atr_mult)            # stop-loss level: HTF low minus this x ATR (owner, 2026-12-12)
@@ -164,7 +170,7 @@ class SeqStrategy(MultiTimeframeStrategy):
         orders = newest_orders(self.kind, mtf, htf, ltf, equity=lc.equity, spec=lc.spec,
                                allocation_pct=lc.allocation_pct, aggressive_share=lc.aggressive_share,
                                loss_ceiling=lc.loss_ceiling, per_order_cap=lc.per_order_cap,
-                               buffer_room=lc.buffer_room, atr_by_time=atr_by_time,
+                               buffer_room=lc.buffer_room, atr_by_time=atr_by_time, sweep=self.htf_sweep_gate,
                                atr_mult=lc.atr_multiplier, buffer_pct=self.sizing_stop_buffer_pct,
                                sl_atr_mult=self.sl_atr_mult, broker_atr_mult=self.broker_atr_mult,
                                htf_atr_by_time=htf_atr,

@@ -83,7 +83,8 @@ def test_symbols_are_not_validated_here(root):
 def test_read_setup_maps_config_keys(root):
     s = ts.read_setup(root)
     assert s == {"htf": "H4", "mtf": "D1", "ltf": "M15", "risk_pct": 0.5, "risk_cap_pct": 3.0,
-                 "hm_gate": {"seq_engulfing": True, "seq_ocl": True}}
+                 "hm_gate": {"seq_engulfing": True, "seq_ocl": True},
+                 "htf_sweep_gate": {"seq_engulfing": True, "seq_ocl": True}}
     assert "symbols" not in s
 
 
@@ -200,4 +201,34 @@ def test_bad_hm_request_is_refused_and_nothing_is_written(root, bad):
     snapshot = {p: p.read_text() for p in (root / "config").rglob("*.json")}
     with pytest.raises(ts.SetupError):
         ts.save_setup(_setup(hm_gate=bad), root, allow_writes=True)
+    assert {p: p.read_text() for p in (root / "config").rglob("*.json")} == snapshot
+
+
+# ---------- HTF sweep switch per seq strategy (owner, 2026-12-16) ----------
+
+def test_read_setup_shows_htf_sweep_on_by_default(root):
+    assert ts.read_setup(root)["htf_sweep_gate"] == {"seq_engulfing": True, "seq_ocl": True}
+
+
+def test_save_turns_one_sweep_switch_off_and_marks_validation_stale(root):
+    out = ts.save_setup(_setup(htf_sweep_gate={"seq_engulfing": False}), root, allow_writes=True)
+    fw = json.loads((root / "config" / "framework.json").read_text())
+    eng = next(e for e in fw["strategies"] if e["type"] == "seq_engulfing")
+    assert eng["params"]["htf_sweep_gate"] is False
+    assert out["needs_validate"] is True
+    assert ts.read_setup(root)["htf_sweep_gate"] == {"seq_engulfing": False, "seq_ocl": True}
+
+
+def test_sweep_switch_change_is_audited_under_its_own_field(root):
+    ts.save_setup(_setup(htf_sweep_gate={"seq_ocl": False}), root, allow_writes=True)
+    rows = [json.loads(line) for line in (st.STATE_DIR / "setup_changes.jsonl").read_text().splitlines()]
+    sw = [r for r in rows if r["field"] == "htf_sweep_gate:seq_ocl"]
+    assert sw and sw[-1]["old"] is True and sw[-1]["new"] is False
+    assert not [r for r in rows if r["field"] == "hm_gate:seq_ocl"]    # the other switch is not touched
+
+
+def test_bad_sweep_request_is_refused_and_nothing_is_written(root):
+    snapshot = {p: p.read_text() for p in (root / "config").rglob("*.json")}
+    with pytest.raises(ts.SetupError):
+        ts.save_setup(_setup(htf_sweep_gate={"seq_nope": False}), root, allow_writes=True)
     assert {p: p.read_text() for p in (root / "config").rglob("*.json")} == snapshot

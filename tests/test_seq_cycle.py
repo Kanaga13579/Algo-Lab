@@ -97,3 +97,16 @@ def test_the_tree_never_budgets_more_than_the_allocation(seed, kind, r):
                          and d.stage in ("leaf_aggressive", "leaf_conservative"))
     assert granted_mtf <= 0.025 + 1e-9
     assert granted_leaves <= 0.025 + 1e-9
+
+
+def test_sweep_switch_off_lets_the_htf_ocl_start_at_the_touch():
+    """With the sweep rule off, the HTF OCL search starts at the MTF touch. Seed 0 (egpattern_open) has more HTF
+    cycles with the rule off than on; with it on, the same frames are unchanged."""
+    from algolab.framework.strategies.seq import cycle as C
+    m, h, l = frames(0)
+    on = C.run("egpattern_open", m, h, l, sweep_on=True)
+    off = C.run("egpattern_open", m, h, l, sweep_on=False)
+    assert len(off.cycles) > (len(on.cycles) if on else 0)
+    again = C.run("egpattern_open", m, h, l)                # the default is the sweep rule on
+    assert len(again.cycles if again else []) == (len(on.cycles) if on else 0)
+

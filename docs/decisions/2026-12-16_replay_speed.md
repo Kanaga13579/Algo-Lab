@@ -78,3 +78,27 @@ the baseline. Measured (2,000 bars): touch memo 0.3 s of 45 s, down from about 1
 
 Next candidates: vectorise the pattern predicates per frame (must match the scalar rules bit for bit, checked on random
 bars), and an incremental LTF loop. Both need their own parity test before they can be used.
+
+## HTF sweep switch per strategy (owner, 2026-12-16)
+
+- `SeqStrategy` takes `htf_sweep_gate` (default true, real bool only). When off, `cycle.run(sweep_on=False)` starts the
+  HTF OCL search at the MTF touch, the same rule the ocl_bottom kind already uses. Assumption to confirm: "sweep off"
+  means exactly that (no swing sweep, no sweep void).
+- `config/framework.json`: each seq_* entry has `"htf_sweep_gate": true`.
+- Trade setup: a second On/Off block, saved, audited as `htf_sweep_gate:<strategy>`, and marks validation stale.
+
+## Vectorised pattern detection (exact, not a measured end-to-end gain)
+
+`sequence._candidates` computes each pattern rule as a boolean mask over the frame. `all_setups` returns the same list
+as `all_setups_scalar` (the scalar reference, kept). `tests/test_seq_vector_patterns.py` checks exact equality on random
+walks, integer-grid bars (ties, zero ranges) and every fixture shape: 106 cases, 0 mismatches, and the frames really
+produce setups for every kind.
+
+Per call on a 300-bar frame: about 25 to 55 microseconds vectorised, against 130 to 390 microseconds for the full scalar
+list. The replay's end-to-end gain is small and was not visible above the sandbox's timing noise (the same build
+measured 31 s and 39 s of CPU time on repeat runs). The replay report is identical to the baseline.
+
+## LTF loop: not started
+
+`cycle._ltf_run` (about 9 % of the replay) is still the full per-bar scan. An incremental version needs its own parity
+test first, as the touch memo did. It is the next item.

@@ -546,11 +546,13 @@ def _cut(events: list, inval) -> list:
     return [e for e in events if inval is None or e[-1] < inval]
 
 
-def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> Optional[CycleEvents]:
+def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, sweep_on: bool = True) -> Optional[CycleEvents]:
     """Every live MTF setup, its live HTF OCLs and their LTF OCLs, as cycles and timed tree events (audit 2026-12-12).
     An MTF setup is live from its touch until its invalidation. An HTF OCL is live from its key touch until its own
     invalidation. An LTF OCL that forms in two HTF cycles belongs to the older one (the other cycle drops it).
-    None when nothing is live (nothing to trade)."""
+    None when nothing is live (nothing to trade).
+    sweep=False (Trade setup switch, 2026-12-16) skips the HTF sweep rule: the HTF OCL search starts at the MTF touch,
+    the same as the kinds that have no sweep."""
     if len(mtf) < 3 or len(htf) < 4 or len(ltf) < 4:
         return None
     setups = mtf_touches(kind, mtf)
@@ -560,7 +562,7 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         # two setups can touch on the same bar: the setup's own end bar keeps their ids apart (audit 2026-12-12)
         mtf_id = f"mtf|{touch_time}|{end}"
         void_time = None                       # no sweep, nothing to void (set below for the sweep kinds)
-        if kind in NO_SWEEP_KINDS:
+        if kind in NO_SWEEP_KINDS or not sweep_on:
             start = touch_time
         else:
             sweep = first_sweep_after(htf, touch_time)
