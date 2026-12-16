@@ -98,7 +98,24 @@ Per call on a 300-bar frame: about 25 to 55 microseconds vectorised, against 130
 list. The replay's end-to-end gain is small and was not visible above the sandbox's timing noise (the same build
 measured 31 s and 39 s of CPU time on repeat runs). The replay report is identical to the baseline.
 
-## LTF loop: not started
 
-`cycle._ltf_run` (about 9 % of the replay) is still the full per-bar scan. An incremental version needs its own parity
-test first, as the touch memo did. It is the next item.
+## LTF loop (done, with two open correctness gaps)
+
+The LTF loop was already incremental: `_ltf_run` resumes a kept run from its last bar, after checking that the bars
+match. The measured cost was not the loop itself. Of the 5.2 s spent in `_ltf_run` (1,000 bars), 2.8 s went to a pandas
+`index.get_indexer` call on every resume. It is now one binary search on the integer timestamps. Same answer for a
+sorted, unique index (`tests/test_ltf_loop_incremental.py::test_position_lookup_matches_get_indexer`). The replay report
+is identical to the baseline.
+
+Checked on growing history (every bar kept, one bar per call): kept run equals a fresh run on all 4,400 steps, 0
+mismatches.
+
+Open gaps found by the parity tests (recorded as expected failures, not changed):
+
+1. Sliding window: the kept run holds history older than the 300-bar window. A fresh run on the window (after a restart)
+   can give different events and different state. Fix options: keep the window longer, or persist the run.
+2. Several bars per call (a skipped cycle): the answer can differ from bar-by-bar, because the pending fail-pattern delay
+   is set from the frame length at the time. Fix option: store the pending confirm as a bar index, not a delay.
+
+Both need an owner decision because they change trade timing rules. Until then, a skipped cycle or a restart can change
+the LTF events.

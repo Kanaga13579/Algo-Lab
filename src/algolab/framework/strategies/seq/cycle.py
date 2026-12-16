@@ -444,7 +444,11 @@ def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_
     key = (after_time, htf_low, htf_inval_time, mtf_inval_time)
     run = _LTF_RUNS.get(key)
     if run is not None and run.last_t is not None and ltf.index[-1] >= run.last_t:
-        pos = int(ltf.index.get_indexer([run.last_t])[0])
+        # Position of the last bar read: one binary search on the integer timestamps (the same answer as
+        # get_indexer for a sorted, unique index, without the pandas call that was 2.8 s of the replay).
+        ns = ltf.index.asi8
+        k_ = int(np.searchsorted(ns, run.last_t.value, side="left"))
+        pos = k_ if (k_ < len(ns) and ns[k_] == run.last_t.value) else -1
         # Resume only if the frame still holds the last bar processed AND the bars before it are the same bars the run
         # read. Otherwise (a different LTF frame under the same setup key) the run is rebuilt from this frame.
         if pos >= 0 and run.matches(ltf, pos):
