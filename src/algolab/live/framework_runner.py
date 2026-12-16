@@ -476,20 +476,25 @@ def build_bot(ad, p: dict, symbols: list[str], equity: float, cfg: dict, account
                             risk=_planned_risk_money(ad, rec["symbol"], entry, rec["sl"], rec["lots"], account_ccy),
                             attr=rec.get("attr"))
 
+    # Audit 2026-12-16: the traded-signal keys are read once per cycle, not once per key. Each change is written
+    # to the file BEFORE the in-memory list changes, so a failed write leaves memory and file in agreement.
+    seen_keys = list(read_json(SEEN_STATE, {}, strict=True).get("keys", []))
+
     def on_seen(key: str) -> None:
-        keys = read_json(SEEN_STATE, {}, strict=True).get("keys", [])
-        keys.append(key)
-        write_json(SEEN_STATE, {"keys": keys[-SEEN_KEEP:]})
+        new = (seen_keys + [key])[-SEEN_KEEP:]
+        write_json(SEEN_STATE, {"keys": new})
+        seen_keys[:] = new
 
     bot.on_fill = on_fill
     def on_unseen(key: str) -> None:
         """Removes a key after a transient refusal (audit 2026-12-12), so the setup may be offered again."""
-        keys = [k for k in read_json(SEEN_STATE, {}, strict=True).get("keys", []) if k != key]
-        write_json(SEEN_STATE, {"keys": keys[-SEEN_KEEP:]})
+        new = [k for k in seen_keys if k != key][-SEEN_KEEP:]
+        write_json(SEEN_STATE, {"keys": new})
+        seen_keys[:] = new
 
     bot.on_seen = on_seen
     bot.on_unseen = on_unseen
-    bot.seen = set(read_json(SEEN_STATE, {}, strict=True).get("keys", []))
+    bot.seen = set(seen_keys)
 
     async def notify(rec: dict) -> None:
         if "error" in rec:

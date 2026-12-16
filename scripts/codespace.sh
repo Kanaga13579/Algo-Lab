@@ -33,7 +33,7 @@ case "${1:-}" in
     if ! pgrep -f "codespace_scheduler.sh" >/dev/null; then
       setsid nohup bash "$ROOT/scripts/codespace_scheduler.sh" >/dev/null 2>&1 &
     fi
-    echo "Started. Live cycle every 5 minutes (log: $LOGS/framework.log). Kill switch: $(kill_state)."
+    echo "Started. Live cycle every framework interval (config cycle_interval_minutes), in loop mode (log: $LOGS/framework.log). Kill switch: $(kill_state)."
     if [[ "$(kill_state)" == "ON" ]]; then
       echo "Trading is OFF. To allow trading: python -m algolab.cli resume"
     fi

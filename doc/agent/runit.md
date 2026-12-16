@@ -41,7 +41,7 @@ Start, Reset and saving need `DASH_ALLOW_WRITES=true` (the default in `.env`, af
 
 ## Dashboard controls
 
-- **Cycle → Start:** automation on, kill switch cleared, MT5 started if it is not running, one cycle now. From then on a cycle runs every 5 minutes, automatically, until you press Stop.
+- **Cycle → Start:** automation on, kill switch cleared, MT5 started if it is not running, one cycle now. From then on a cycle runs every framework interval (1 minute while the framework is M1), automatically, until you press Stop.
 - **Cycle → Stop:** automation off (no more cycles) and kill switch on (no orders). It works even when writes are disabled.
 - **Cycle → Reset:** archives the last-cycle reports into `state/archive/` and clears a stale lock. Refused while a cycle is running. It never touches the kill switch, the journal, open positions or settings.
 - **Settings:** the credentials listed above.
@@ -55,7 +55,7 @@ Plain HTTP sends the owner password at sign-in and the session cookie with every
 
 ## Automatic operation (what runs by itself)
 
-Each environment's scheduler runs the pipeline every 5 minutes. The pipeline first checks the automation switch and exits at once when it is off, so the schedulers do nothing until you press Start, and they keep running after a restart once it is on.
+Each environment's scheduler runs the pipeline every framework interval (`cycle_interval_minutes` in `config/framework.json`, 1 for M1). The pipeline first checks the automation switch and exits at once when it is off, so the schedulers do nothing until you press Start, and they keep running after a restart once it is on.
 
 | | Dashboard | Scheduler | MT5 terminal |
 |---|---|---|---|

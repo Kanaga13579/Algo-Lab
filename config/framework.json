@@ -1,6 +1,6 @@
 {
-  "enabled": true,
-  "reason": "Framework enabled for seq_engulfing (trial 9, GBPUSD only) after the formal validation gate passed. DRY_RUN stays true. Prop rules are in config/prop.json and are separately enabled.",
+  "enabled": false,
+  "reason": "Framework OFF (2026-12-16): no validation report exists in this clone (reports/ and data/ are git-ignored). Turn on only after algolab validate passes on real MT5 history. DRY_RUN stays true. Prop rules are in config/prop.json and are separately enabled.",
   "timeframe": "M1",
   "cycle_interval_minutes": 1,
   "max_open": 3,
@@ -17,6 +17,7 @@
   "strategies": [
     {
       "type": "seq_engulfing",
+      "symbol": "GBPUSD",
       "enabled": true,
       "params": {
         "htf": "M5",

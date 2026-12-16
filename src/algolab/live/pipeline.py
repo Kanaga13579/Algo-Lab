@@ -96,9 +96,14 @@ async def framework_cycle() -> dict:
         if not automation.is_enabled():            # Stop: no new entries, management still runs (audit D2)
             ok, reason = False, "automation is off: no new entries (open positions are still managed)"
         report.update(may_trade=ok, reason=reason, equity=acct.equity, open_positions=acct.open_positions,
-                      net_deposits=acct.net_deposits)
+                      net_deposits=acct.net_deposits, blocked_by=None if ok else reason)
         if not ok:
             log.warning("new entries blocked: %s (open positions are still managed)", reason)
+            # Audit 2026-12-16: a blocked cycle must not be silent. Alert only while automation is on (the
+            # operator expects trading), rate-limited so a long block sends one message an hour.
+            if automation.is_enabled():
+                alerts.send(f"framework entries blocked: {reason} (open positions are still managed)",
+                            "WARNING", key="entries-blocked", cooldown_min=60)
         t0 = time.perf_counter()
         fw = await run_framework(ad, p, symbols, acct.equity, allow_entries=ok, entry_block_reason=reason)
         timing["framework_ms"] = _ms_since(t0)

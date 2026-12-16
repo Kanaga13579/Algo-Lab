@@ -37,13 +37,17 @@ def _append(rec: dict[str, Any]) -> dict[str, Any]:
     with _path().open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, sort_keys=True, default=str) + "\n")
         fh.flush()
+    _CACHE["key"] = None
     return rec
 
 
-def read(limit: int | None = None) -> list[dict[str, Any]]:
-    path = _path()
-    if not path.exists():
-        return []
+# Parsed rows, kept while the file is unchanged. The file is append-only, so every write changes its size and
+# mtime, and the next read parses again. Within one cycle the entry gate, the expectancy stats and each close
+# use the same parse (audit 2026-12-16: the journal was parsed in full several times per cycle).
+_CACHE: dict = {"key": None, "rows": []}
+
+
+def _parse(path) -> list[dict[str, Any]]:
     rows = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
@@ -51,6 +55,18 @@ def read(limit: int | None = None) -> list[dict[str, Any]]:
                 rows.append(json.loads(line))
             except json.JSONDecodeError:
                 continue          # a torn line never blocks the reader
+    return rows
+
+
+def read(limit: int | None = None) -> list[dict[str, Any]]:
+    path = _path()
+    if not path.exists():
+        return []
+    st = path.stat()
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if _CACHE["key"] != key:
+        _CACHE.update(key=key, rows=_parse(path))
+    rows = list(_CACHE["rows"])           # a copy: callers may not change the cached list
     return rows[-limit:] if limit else rows
 
 
