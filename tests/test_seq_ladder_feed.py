@@ -92,10 +92,14 @@ def test_orders_are_placed_on_real_touches_when_the_account_is_large_enough():
 
 
 def test_small_account_with_a_wide_htf_stop_places_nothing():
-    """Leaf budgets on 10 000 equity with a ~3.6 % HTF stop are below the 0.01 lot minimum: refused, not rounded up."""
-    m, h, l = frames(13)
-    ev_kind = "ocl_bottom"
-    t_touch = next(e[3] for c in C.run(ev_kind, m, h, l).cycles for e in c.events if e[0] == "aggressive")
-    orders = LF.newest_orders(ev_kind, m.loc[:t_touch], h.loc[:t_touch], l.loc[:t_touch], equity=10_000,
-                              spec=SPEC, allocation_pct=2.5, buffer_room=0.01, atr_by_time=atr_for(l))
-    assert orders == []
+    """Leaf budget on 10 000 equity (aggressive touch, 0.06 %, $6) with a stop 0.036 wide: 0.01 lot would risk $36,
+    above the $6 budget. The book refuses with below_min_lot and does not round up (fail closed)."""
+    from algolab.framework.strategies.ladder.book import LadderBook
+    book = LadderBook(equity=10_000, htf_low=1.0900, loss_ceiling=0.005, per_order_cap=0.004)
+    order, why = book.place("ocl", price=1.1260, fraction=0.0006, sizing_stop=0.0360, spec=SPEC, buffer_room=0.01)
+    assert order is None and why == "below_min_lot"
+    # The same budget with a stop inside its width (0.0035, the worked example) gives one minimum lot.
+    book = LadderBook(equity=10_000, htf_low=1.2480, loss_ceiling=0.005, per_order_cap=0.004)
+    order, why = book.place("ocl", price=1.2500, fraction=0.0006, sizing_stop=0.0035, spec=SPEC, buffer_room=0.01)
+    assert why is None and order.lots == 0.01
+

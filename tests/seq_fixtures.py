@@ -9,6 +9,11 @@ FILL_M = (1.1100, 1.1120, 1.1090, 1.1110)
 C1 = (1.1000, 1.1010, 1.0940, 1.0950)
 C2 = (1.0950, 1.0960, 1.0890, 1.0900)
 C3 = (1.0900, 1.0990, 1.0895, 1.0970)
+# Sell-fail OCL shape (owner rule 2026-12-16): C1 any, C2 green, C3 red and closing below C2's open (1.0950).
+SF_C1 = (1.1000, 1.1010, 1.0940, 1.0950)     # body 71 %
+SF_C2 = (1.0950, 1.0990, 1.0945, 1.0990)     # green, body 89 %, body top 1.0990
+SF_C3 = (1.0985, 1.0990, 1.0890, 1.0900)     # red, body 85 %, closes 1.0900 < C2 open 1.0950
+SF_CONFIRM = (1.0905, 1.1010, 1.0900, 1.1000)  # green, body 86 %, closes above the level 1.0990
 
 
 def frame(rows, minutes):
@@ -28,13 +33,13 @@ def mtf_frame(kind, touch_low_override=None):
         rows[3], rows[4], rows[5] = C1, C2, C3
         rows[6] = (1.0960, 1.0970, 1.0940, 1.0955)                 # touches 1.0950 (C2 open)
     elif kind == "ocl_top":
-        rows[3], rows[4], rows[5] = C1, C2, C3
-        rows[6] = (1.1070, 1.1100, 1.1065, 1.1095)                 # confirm above pattern high 1.1010
-        rows[7] = (1.1020, 1.1030, 1.0995, 1.1010)                 # touches 1.1000 (highest body top)
+        rows[3], rows[4], rows[5] = SF_C1, SF_C2, SF_C3
+        rows[6] = SF_CONFIRM                                       # confirm: closes above the level 1.0990
+        rows[7] = (1.0985, 1.1005, 1.0980, 1.0995)                 # touches 1.0990 (highest body top of C2-C3)
     elif kind == "ocl_bottom":
-        rows[3], rows[4], rows[5] = C1, C2, C3
-        rows[6] = (1.1070, 1.1100, 1.1065, 1.1095)
-        rows[7] = (1.0950, 1.0960, 1.0890, 1.0920)                 # touches 1.0900 (lowest body bottom)
+        rows[3], rows[4], rows[5] = SF_C1, SF_C2, SF_C3
+        rows[6] = SF_CONFIRM
+        rows[7] = (1.0920, 1.0930, 1.0895, 1.0910)                 # touches 1.0900 (lowest body bottom C1 to break)
     if touch_low_override is not None:
         idx, row = touch_low_override
         rows[idx] = row

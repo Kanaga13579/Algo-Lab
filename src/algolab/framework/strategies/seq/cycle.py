@@ -98,6 +98,11 @@ def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
     _, _, ml, _ = _arrays(mtf)
     if kind in ("egpattern_open", "egpattern_body"):
         return float(min(ml[end - 1], ml[end]))
+    if kind in ("ocl_top", "ocl_bottom"):           # owner rule 2026-12-16: the sell-fail OCLs have their own shape
+        fail = P.ocl_fail_top(mtf, end) if kind == "ocl_top" else P.ocl_fail_bottom_level(mtf, end)
+        if fail is None:
+            return None
+        return float(min(ml[fail["start"]: end + 1]))
     ocl = P.ocl_rrg(mtf, end)
     if ocl is None:
         return None
@@ -192,6 +197,8 @@ def htf_cons_touch_time(htf: pd.DataFrame, hp: int, ocl: dict, inval_time):
 
 
 def mtf_cons_touch_time(kind: str, mtf: pd.DataFrame, touch_time, mtf_inval_time, end=None):
+    if kind in Q.CONSERVATIVE_ONLY_KINDS:             # owner rule 2026-12-16: no aggressive phase, the touch is the conservative touch
+        return touch_time
     if end is None:                                   # the newest setup, as before
         setup = Q.newest_setup(mtf, kind)
         if setup is None:

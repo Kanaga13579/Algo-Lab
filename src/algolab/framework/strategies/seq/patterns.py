@@ -172,34 +172,50 @@ def all_bodies_over_half(df: pd.DataFrame, start: int, end: int) -> bool:
     return all(_body_over_half(o, h, l, c, k) for k in range(start, end + 1))
 
 
+def _sell_break_shape(df: pd.DataFrame, last: int) -> bool:
+    """Owner rule (2026-12-16), the shape of both sell-fail OCLs on the 3 candles C1, C2, C3 = last-2, last-1, last:
+    C2 is green, C3 is red and C3 closes below the open of C2. C1 may be any candle (its body is checked only for the
+    bottom kind)."""
+    if last < 2 or last >= len(df):
+        return False
+    o, _, _, c = _arrays(df)
+    a = last - 1
+    return bool(c[a] > o[a] and c[last] < o[last] and c[last] < o[a])
+
+
 def ocl_fail_top(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell-fail top: a 3- or 4-candle OCL whose C1..C3 bodies are all over 50 %.
-    Level = highest body top of C1..C3. Conservative = open of the candle before the trigger.
-    Confirmation is checked by fail_touch_from. Returns the OCL dict plus level, or None."""
-    ocl = ocl_rrg(df, last)
-    if ocl is None:
+    """Sell-fail top (owner rule 2026-12-16). Shape: C2 green, C3 red, C3 closes below C2's open.
+    Bodies: C2 and C3 each over 50 %; C1 is not checked.
+    Level = the highest body top of C2 to C3 (the touch price). Confirm = the same level: the first close above it
+    must be a green candle with a body over 50 % (fail_touch_from). Conservative = open of C2 (as before)."""
+    if not _sell_break_shape(df, last):
         return None
-    ocl = _with_span(ocl, last)
-    if not all_bodies_over_half(df, ocl["start"], ocl["start"] + 2):
+    o, h, l, c = _arrays(df)
+    a = last - 1
+    if not (_body_over_half(o, h, l, c, a) and _body_over_half(o, h, l, c, last)):
         return None
-    mo, _, _, mc = _arrays(df)
-    a = ocl["start"]
-    level = float(max(max(mo[k], mc[k]) for k in range(a, a + 3)))
-    return {**ocl, "level": level, "conservative": float(mo[last - 1])}
+    level = float(max(max(o[a], c[a]), max(o[last], c[last])))
+    return {"break": "3-candle", "key_level": level, "level": level, "confirm": level,
+            "conservative": float(o[a]), "trigger_index": last, "start": last - 2, "pattern_len": 3}
 
 
 def ocl_fail_bottom_level(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell-fail bottom: a 3- or 4-candle OCL whose bodies from C1 up to the breakout candle are all over 50 %.
-    Single level = lowest body bottom from C1 up to the breakout candle."""
-    ocl = ocl_rrg(df, last)
-    if ocl is None:
+    """Sell-fail bottom (owner rule 2026-12-16). Shape: the same as the top (C2 green, C3 red, C3 closes below C2's
+    open). Bodies: C1, C2 and the break candle C3 each over 50 %.
+    Level = the lowest body bottom from C1 to the break candle. Conservative = the same level (no aggressive phase:
+    this kind is conservative only, see sequence.CONSERVATIVE_ONLY_KINDS). Confirm = the highest body top of C2 to C3,
+    the same confirm rule as the top kind."""
+    if not _sell_break_shape(df, last):
         return None
-    ocl = _with_span(ocl, last)
-    if not all_bodies_over_half(df, ocl["start"], last):
+    o, h, l, c = _arrays(df)
+    if not all(_body_over_half(o, h, l, c, k) for k in (last - 2, last - 1, last)):
         return None
-    mo, _, _, mc = _arrays(df)
-    a = ocl["start"]
-    return {**ocl, "level": float(min(min(mo[k], mc[k]) for k in range(a, last + 1)))}
+    a = last - 2
+    level = float(min(min(o[k], c[k]) for k in range(a, last + 1)))
+    a2 = last - 1
+    confirm = float(max(max(o[a2], c[a2]), max(o[last], c[last])))
+    return {"break": "3-candle", "key_level": level, "level": level, "confirm": confirm,
+            "conservative": level, "trigger_index": last, "start": last - 2, "pattern_len": 3}
 
 
 def engulf_ltf(df: pd.DataFrame, last: int) -> Optional[dict]:
@@ -213,15 +229,18 @@ def engulf_ltf(df: pd.DataFrame, last: int) -> Optional[dict]:
             "trigger_index": last, "start": a, "pattern_len": 2}
 
 
-def fail_touch_from(df: pd.DataFrame, end: int, start: int) -> Optional[int]:
+def fail_touch_from(df: pd.DataFrame, end: int, start: int, threshold: Optional[float] = None) -> Optional[int]:
     """Confirm rule for a fail pattern that ends at candle `end` and starts at `start`.
-    The first close after `end` above the pattern's highest high must be a green candle with a body over 50 %:
-    that is the confirm, and touches count from the next bar. Any other first close voids the pattern (None).
-    Before any close above the high: pending, returns len(df) + 1 (the level cannot be touched yet)."""
+    The threshold is the level the first close must get above: the pattern's highest high by default (egpattern_body),
+    or the pattern's own confirm level (sell-fail OCLs, owner rule 2026-12-16).
+    The first close after `end` above the threshold must be a green candle with a body over 50 %: that is the
+    confirm, and touches count from the next bar. Any other first close voids the pattern (None).
+    Before any close above the threshold: pending, returns len(df) + 1 (the level cannot be touched yet)."""
     o, h, l, c = _arrays(df)
-    pattern_high = float(max(h[start: end + 1]))
+    if threshold is None:
+        threshold = float(max(h[start: end + 1]))
     for k in range(end + 1, len(df)):
-        if c[k] > pattern_high:
+        if c[k] > threshold:
             if c[k] > o[k] and _body_over_half(o, h, l, c, k):
                 return k + 1
             return None
@@ -242,7 +261,7 @@ def ltf_patterns(df: pd.DataFrame, last: int) -> list:
     for fail in (ocl_fail_top(df, last), ocl_fail_bottom_level(df, last)):
         if fail is None:
             continue
-        touch_from = fail_touch_from(df, end=last, start=fail["start"])
+        touch_from = fail_touch_from(df, end=last, start=fail["start"], threshold=fail["confirm"])
         if touch_from is not None:
             out.append({**fail, "key_level": fail["level"], "touch_from": touch_from})
     return out

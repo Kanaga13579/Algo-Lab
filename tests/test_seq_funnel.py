@@ -95,24 +95,26 @@ def test_substage_implications_hold_on_every_seed():
 
 
 def _bottom_fail_frame(confirm):
-    # C1, C2 red and C3 green breaking C2 open (1.085); bodies over 50 %. C4 is the confirm candle.
-    rows = [(1.100, 1.101, 1.079, 1.080), (1.085, 1.086, 1.069, 1.070), (1.069, 1.091, 1.068, 1.090), confirm]
+    # Owner rule (2026-12-16): C1, C2 and the break candle C3 each over 50 % body; C2 green; C3 red closing below C2's
+    # open (1.075). Level = lowest body bottom C1 to C3 = 1.069. Confirm level = highest body top of C2 to C3 = 1.088.
+    # C4 is the confirm candle.
+    rows = [(1.080, 1.082, 1.074, 1.075), (1.075, 1.090, 1.074, 1.088), (1.086, 1.087, 1.068, 1.069), confirm]
     return pd.DataFrame(rows, columns=["open", "high", "low", "close"],
                         index=pd.date_range("2026-01-01", periods=4, freq="5min"))
 
 
 def test_sell_fail_bottom_is_an_ltf_candidate_once_confirmed():
     from algolab.framework.strategies.seq import patterns as P
-    # A green confirm closing above the pattern high (1.101): the bottom fail is a candidate, keyed at its level.
-    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.090, 1.106, 1.089, 1.105)), 2) if o.get("level") == 1.069]
+    # A green confirm (body over 50 %) closing above the confirm level 1.088: the bottom fail is a candidate, keyed at its level.
+    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.080, 1.095, 1.079, 1.092)), 2) if o.get("level") == 1.069]
     assert len(got) == 1
     assert got[0]["key_level"] == 1.069 and got[0]["touch_from"] == 4     # touchable from the bar after confirm
 
 
 def test_sell_fail_bottom_voided_by_a_red_confirm_is_not_a_candidate():
     from algolab.framework.strategies.seq import patterns as P
-    # A red close above the pattern high voids the fail: no bottom candidate.
-    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.108, 1.110, 1.104, 1.105)), 2) if o.get("level") == 1.069]
+    # A red close above the confirm level voids the fail: no bottom candidate.
+    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.095, 1.097, 1.090, 1.092)), 2) if o.get("level") == 1.069]
     assert got == []
 
 

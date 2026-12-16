@@ -44,6 +44,10 @@ def test_egpattern_void_when_green_does_not_close_above_the_red_high():
 C1 = (1.1000, 1.1010, 1.0940, 1.0950)   # red
 C2 = (1.0950, 1.0960, 1.0890, 1.0900)   # red, open 1.0950
 C3_BREAK = (1.0900, 1.0990, 1.0895, 1.0970)   # green, closes above C2 open 1.0950
+# Sell-fail OCL shape (owner rule 2026-12-16): C1 any, C2 green, C3 red closing below C2's open.
+SF_C1 = (1.1000, 1.1010, 1.0940, 1.0950)
+SF_C2 = (1.0950, 1.0990, 1.0945, 1.0990)
+SF_C3 = (1.0985, 1.0990, 1.0890, 1.0900)
 
 
 def test_ocl_3_candle_break_key_is_c2_open():
@@ -94,16 +98,28 @@ def test_ocl_5_candle_break_only_on_ltf():
 # ---- body rule and confirm rule for the fail patterns ----
 
 def test_fail_top_level_is_highest_body_top_of_the_pattern():
-    df = frame([C1, C2, C3_BREAK])
+    # Owner rule (2026-12-16): C2 green, C3 red closing below C2's open. Level = highest body top of C2 to C3.
+    df = frame([SF_C1, SF_C2, SF_C3])
     got = P.ocl_fail_top(df, 2)
     assert got is not None
-    assert got["level"] == pytest.approx(max(max(o, c) for o, _, _, c in [C1, C2, C3_BREAK]))
-    assert got["conservative"] == pytest.approx(C2[0])        # open of the candle before the trigger
+    assert got["level"] == pytest.approx(max(max(o, c) for o, _, _, c in [SF_C2, SF_C3]))   # 1.0990
+    assert got["confirm"] == pytest.approx(got["level"])
+    assert got["conservative"] == pytest.approx(SF_C2[0])     # open of C2, the candle before the trigger
 
 
-def test_fail_pattern_void_when_a_candle_body_is_small():
-    small_c1 = (1.1000, 1.1010, 1.0940, 1.0985)               # body 0.0015 / range 0.0070: not over half
-    assert P.ocl_fail_top(frame([small_c1, C2, C3_BREAK]), 2) is None
+def test_fail_top_c1_body_is_not_checked():
+    small_c1 = (1.1000, 1.1010, 1.0940, 1.0985)               # body 0.0015 / range 0.0070: C1 may be a low-body candle
+    assert P.ocl_fail_top(frame([small_c1, SF_C2, SF_C3]), 2) is not None
+
+
+def test_fail_top_void_when_c2_or_c3_body_is_small():
+    small_c2 = (1.0950, 1.0960, 1.0945, 1.0955)               # green, body 0.0005 / range 0.0015: not over half
+    assert P.ocl_fail_top(frame([SF_C1, small_c2, SF_C3]), 2) is None
+
+
+def test_fail_top_needs_c2_green_c3_red_and_c3_below_c2_open():
+    c3_green = (1.0960, 1.1000, 1.0955, 1.0990)               # would close above C2's open: not the sell shape
+    assert P.ocl_fail_top(frame([SF_C1, SF_C2, c3_green]), 2) is None
 
 
 def test_confirm_rule_green_confirm_candle_is_the_entry_point():
@@ -169,7 +185,7 @@ def test_ltf_candidates_include_the_engulf_with_open_of_the_red_candle_as_key():
 
 def test_pending_fail_candidate_cannot_touch_until_its_confirm_candle():
     # No confirm candle yet. Both sell-fail candidates (top, and bottom since 8dd0684) are pending: each must wait.
-    rows = [C1, C2, C3_BREAK]
+    rows = [SF_C1, SF_C2, SF_C3]
     df = frame(rows)
     top = P.ocl_fail_top(df, 2)
     assert top is not None
@@ -179,10 +195,18 @@ def test_pending_fail_candidate_cannot_touch_until_its_confirm_candle():
 
 
 def test_fail_bottom_level_is_lowest_body_bottom_from_c1_to_the_breakout():
-    df = frame([C1, C2, C3_BREAK])
+    # Owner rule (2026-12-16): C1, C2 and the break candle each over 50 % body. Level = lowest body bottom C1 to break.
+    df = frame([SF_C1, SF_C2, SF_C3])
     got = P.ocl_fail_bottom_level(df, 2)
     assert got is not None
-    assert got["level"] == pytest.approx(min(min(o, c) for o, _, _, c in [C1, C2, C3_BREAK]))
+    assert got["level"] == pytest.approx(min(min(o, c) for o, _, _, c in [SF_C1, SF_C2, SF_C3]))   # 1.0900
+    assert got["conservative"] == pytest.approx(got["level"])  # conservative only: same price
+    assert got["confirm"] == pytest.approx(1.0990)             # same confirm rule as the top
+
+
+def test_fail_bottom_c1_body_must_be_over_half():
+    small_c1 = (1.1000, 1.1010, 1.0940, 1.0985)               # body 0.0015 / range 0.0070: not over half
+    assert P.ocl_fail_bottom_level(frame([small_c1, SF_C2, SF_C3]), 2) is None
 
 
 def test_freshness_counts_a_touch_only_on_the_newest_closed_bar():

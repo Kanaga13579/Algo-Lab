@@ -19,6 +19,9 @@ from algolab.framework.strategies.seq import patterns as P
 
 FAIL_KINDS = {"egpattern_body", "ocl_top", "ocl_bottom"}
 NO_SWEEP_KINDS = {"ocl_bottom"}
+# Owner rule (2026-12-16): the sell-fail bottom has no aggressive phase. Its MTF level is conservative from the touch
+# on, so the MTF conservative touch is the touch itself (cycle.mtf_cons_touch_time) and every OCL is a conservative one.
+CONSERVATIVE_ONLY_KINDS = {"ocl_bottom"}
 SETUP_KINDS = ("egpattern_open", "egpattern_body", "ocl_key", "ocl_top", "ocl_bottom")
 
 
@@ -28,26 +31,27 @@ def _arrays(df: pd.DataFrame):
     return P._arrays(df)
 
 
-def _fail_start(mtf: pd.DataFrame, kind: str, end: int) -> Optional[int]:
-    """First candle of the fail pattern that ends at `end` (C1)."""
-    if kind == "egpattern_body":
-        return end - 1
+def _fail_pattern(mtf: pd.DataFrame, kind: str, end: int) -> Optional[dict]:
+    """The sell-fail OCL that ends at `end` for the two OCL fail kinds (owner rule 2026-12-16)."""
     if kind == "ocl_top":
-        got = P.ocl_fail_top(mtf, end)
-    else:
-        got = P.ocl_fail_bottom_level(mtf, end)
-    return None if got is None else got["start"]
+        return P.ocl_fail_top(mtf, end)
+    return P.ocl_fail_bottom_level(mtf, end)
 
 
 def setup_touch_from(mtf: pd.DataFrame, kind: str, end: int) -> Optional[int]:
     """First MTF bar whose range may touch the setup level. Non-fail kinds: the bar after the pattern.
-    Fail kinds: the bar after the confirm candle. None when voided, or still pending."""
+    Fail kinds: the bar after the confirm candle. None when voided, or still pending.
+    egpattern_body confirms above the pattern's highest high; the OCL fail kinds confirm above their own confirm level."""
     if kind not in FAIL_KINDS:
         return end + 1
-    start = _fail_start(mtf, kind, end)
-    if start is None:
-        return None
-    tf = P.fail_touch_from(mtf, end=end, start=start)
+    if kind == "egpattern_body":
+        start, threshold = end - 1, None
+    else:
+        got = _fail_pattern(mtf, kind, end)
+        if got is None:
+            return None
+        start, threshold = got["start"], got["confirm"]
+    tf = P.fail_touch_from(mtf, end=end, start=start, threshold=threshold)
     if tf is None or tf >= len(mtf):
         return None
     return tf
@@ -95,12 +99,14 @@ def mtf_conservative(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
         return float(min(mo[end - 1], mc[end - 1], mo[end], mc[end]))
     if kind == "ocl_top":
         return float(mo[end - 1])
-    if kind in ("ocl_key", "ocl_bottom"):
-        # Same definition as the HTF and LTF OCL: the lowest body bottom of the OCL pattern (ocl_rrg). Audit
-        # 2026-12-16: ocl_bottom had no conservative level, so its MTF conservative touch never fired and the
-        # level never left the aggressive phase.
-        ocl = P.ocl_rrg(mtf, end)
+    if kind == "ocl_key":
+        ocl = P.ocl_rrg(mtf, end)                 # same definition as the HTF and LTF OCL: lowest body bottom
         return None if ocl is None else float(ocl["conservative"])
+    if kind == "ocl_bottom":
+        # Owner rule (2026-12-16): the conservative level is the lowest body bottom from C1 to the break candle,
+        # the same price as the setup level (the kind is conservative only).
+        got = P.ocl_fail_bottom_level(mtf, end)
+        return None if got is None else float(got["conservative"])
     return None
 
 

@@ -68,3 +68,23 @@ conservative level (lowest body bottom of the pattern), the same rule as `ocl_ke
 Owner check: for a 3-candle break the conservative level equals the setup level, so the conservative touch is a
 retest of the same price after the first touch. For a 4-candle break the level includes the break candle and the
 conservative level does not, so they differ. Confirm this is the intended rule.
+
+## Follow-up: sell-fail OCL rules (owner, 2026-12-16)
+
+These replace the earlier detection for `seq_ocl_sell_fail_top` and `seq_ocl_sell_fail_bottom`. Both are BUY setups.
+
+- **Shape (both kinds):** C2 green, C3 red, C3 closes below the open of C2. C1 is any candle for the top kind.
+- **Top:** bodies of C2 and C3 over 50 %. Level = highest body top of C2 to C3. Conservative = open of C2.
+- **Bottom:** bodies of C1, C2 and the break candle C3 over 50 %. Level = lowest body bottom from C1 to the break
+  candle. No aggressive phase: the conservative touch is the touch itself, so every OCL it produces is conservative
+  (trail exit). Conservative level = the setup level.
+- **Confirm (both kinds):** the first close above the highest body top of C2 to C3 must be a green candle with a body
+  over 50 %. Any other first close voids the setup. Until one closes above it, the setup is pending.
+- **Only 3-candle breaks** for these kinds. The earlier 4-candle break is removed.
+
+Assumptions to confirm with the owner: (1) the confirm candle keeps the green-candle rule from the earlier fail rule;
+(2) the bottom kind uses the same confirm level as the top kind; (3) the 4-candle break is dropped for these kinds.
+
+Tests updated to the new shape: `seq_fixtures.py` (SF_C1, SF_C2, SF_C3, SF_CONFIRM), `test_seq_patterns.py`,
+`test_seq_funnel.py`, `test_seq_mtf_conservative_ocl_bottom.py`, `test_seq_sequence.py`, `test_seq_ladder_feed.py`
+(the small-account case now checks LadderBook directly, because synthetic bars do not produce a ladder order).
