@@ -21,7 +21,7 @@ def test_conservative_level_follows_the_setup_kind():
     top = Q.evaluate("ocl_top", mtf_frame("ocl_top"), htf_frame(), ltf_frame())
     assert top["conservative"] == pytest.approx(C2[0])                                 # open before the trigger
     bottom = Q.evaluate("ocl_bottom", mtf_frame("ocl_bottom"), htf_frame(), ltf_frame())
-    assert bottom["conservative"] is None                                             # single level
+    assert bottom["conservative"] == pytest.approx(1.09)                              # lowest body bottom (audit 2026-12-16)
 
 
 def test_sweep_is_the_htf_low_used_for_the_stop():

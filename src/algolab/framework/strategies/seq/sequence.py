@@ -95,8 +95,11 @@ def mtf_conservative(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
         return float(min(mo[end - 1], mc[end - 1], mo[end], mc[end]))
     if kind == "ocl_top":
         return float(mo[end - 1])
-    if kind == "ocl_key":
-        ocl = P.ocl_rrg(mtf, end)                 # same definition as the HTF and LTF OCL: lowest body bottom
+    if kind in ("ocl_key", "ocl_bottom"):
+        # Same definition as the HTF and LTF OCL: the lowest body bottom of the OCL pattern (ocl_rrg). Audit
+        # 2026-12-16: ocl_bottom had no conservative level, so its MTF conservative touch never fired and the
+        # level never left the aggressive phase.
+        ocl = P.ocl_rrg(mtf, end)
         return None if ocl is None else float(ocl["conservative"])
     return None
 

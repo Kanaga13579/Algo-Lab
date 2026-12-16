@@ -58,3 +58,13 @@ call counts) after one cycle on the Codespace to measure the effect.
 - **Timings.** The sandbox has no MT5 terminal, so nothing here is measured live. `scripts/cycle_timing.py` prints the
   phase timings and the broker call counts from `state/framework_last_cycle.json`. Compare `positions_get` before and
   after this change on the Codespace: it should drop by one per order placed in a cycle.
+
+## Follow-up: ocl_bottom conservative touch
+
+`mtf_conservative()` had no branch for `ocl_bottom`, so its MTF conservative touch never fired. Its MTF level could
+use only the three aggressive slots, and every order it placed was tagged aggressive. It now uses the OCL's
+conservative level (lowest body bottom of the pattern), the same rule as `ocl_key`.
+
+Owner check: for a 3-candle break the conservative level equals the setup level, so the conservative touch is a
+retest of the same price after the first touch. For a 4-candle break the level includes the break candle and the
+conservative level does not, so they differ. Confirm this is the intended rule.
