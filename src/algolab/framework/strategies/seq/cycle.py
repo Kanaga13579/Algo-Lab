@@ -389,7 +389,10 @@ def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_
 # Results are kept per frame content (exact arrays, never identity or timestamps alone) for the last few frames,
 # so a repeat call on unchanged bars does no scan. A frame with a new bar is a new content and is scanned again.
 _SNAP_SLOTS = 32
-_SNAPS: list = []          # [(arrays, results)], most recent first
+# Scan memo (audit 2026-12-16, perf): key = the exact bytes of the frame's open, high, low, close and index arrays;
+# value = the scan results for that content. Equal bytes mean equal content, so a hit is exact. The old list was
+# searched with array_equal on up to 32 snapshots for every call, which cost more than the scans it saved.
+_SNAPS: "OrderedDict[bytes, dict]" = OrderedDict()   # least recently used first
 
 
 def clear_scan_memo() -> None:
@@ -399,19 +402,15 @@ def clear_scan_memo() -> None:
 
 def _results_for(df: pd.DataFrame) -> dict:
     o, h, l, c = _arrays(df)
-    arrs = (o, h, l, c, df.index.asi8)
-    for n_, (snap, res) in enumerate(_SNAPS):
-        # Quick reject (rev 3.2, exact): equal frames have equal newest bars, so a different newest bar (the usual
-        # case, one new bar per cycle) is rejected in O(1), before any full comparison.
-        if len(snap[4]) != len(arrs[4]) or any(len(a) and a[-1] != b[-1] for a, b in zip(snap, arrs)):
-            continue
-        if all(len(a) == len(b) and np.array_equal(a, b) for a, b in zip(snap, arrs)):
-            if n_:
-                _SNAPS.insert(0, _SNAPS.pop(n_))
-            return res
-    res: dict = {}
-    _SNAPS.insert(0, (tuple(np.array(a, copy=True) for a in arrs), res))
-    del _SNAPS[_SNAP_SLOTS:]
+    key = b"".join(np.ascontiguousarray(a).tobytes() for a in (o, h, l, c, df.index.asi8))
+    res = _SNAPS.get(key)
+    if res is not None:
+        _SNAPS.move_to_end(key)
+        return res
+    res = {}
+    _SNAPS[key] = res
+    if len(_SNAPS) > _SNAP_SLOTS:
+        _SNAPS.popitem(last=False)
     return res
 
 

@@ -1,0 +1,50 @@
+# 2026-12-16: where the replay's run cost goes (five seq strategies, simulated data)
+
+Measured with `scripts/replay_profile.py` (2,000 M5 bars, EURUSD, seed 7, the five seq_* strategies, prop on).
+Wall clock: 50 s before, 46 to 50 s after. Figures are inclusive: a row contains the rows indented under it.
+
+| Stage | Share of wall time | Notes |
+|---|---|---|
+| Strategy signal, all five (per bar) | 54 % | 39,480 calls |
+| Scan: `cycle.run` per setup kind | 30 % | rescans the 300-bar window every bar |
+| Scan: LTF loop | 10 % | |
+| Scan: HTF sweep | 4 % | 112,680 calls |
+| Scan: HTF OCL stage | 2 % | |
+| Scan: MTF conservative touch | 2 % | |
+| ATR (incremental) | 3 % | |
+| State writes (per bar) | 11 % | 39,526 atomic writes, four per bar |
+| build_bot (rebuilds strategies per bar) | 5 % | |
+| Other work in `run_once` (gates, sizer, fills, prop) | about 20 % | the rest of `run_once` |
+
+## Why it is slow
+
+1. The scan rebuilds every setup from the full 300-bar window once per bar, for each strategy kind. Nothing from the
+   previous bar is reused, because each new bar changes the window's content.
+2. The scan memo compared each frame against up to 32 snapshots with array comparisons. Each call cost more than the
+   scan it saved.
+3. Every bar writes four state files with fsync and a `.bak` copy, and the strategies are rebuilt from those files.
+
+## What was changed (output unchanged)
+
+- `cycle._results_for`: the snapshot memo is keyed by the exact bytes of the arrays and the index. Equal bytes give
+  equal results, so the hit is exact. A lookup is O(1) instead of up to 32 array comparisons.
+- `ops/state.py`: inside `skip_unchanged_writes` (the replay only), writes skip fsync and the `.bak` copy. Live code
+  never sets the flag.
+- Checked: the replay report is identical to the baseline (excluding timing fields); the seq, replay, e2e and
+  full test suites pass.
+
+Result: about 15 % less wall time (63 s to 54 s in one run, 50 s in a second).
+
+## Not changed, and why
+
+- Incremental scanning (reusing last bar's setups instead of rescanning the window). This is the biggest remaining
+  cost, but it changes how setups are found, so it needs its own parity proof against the current trade log.
+- Keeping strategy objects alive between bars instead of rebuilding them. This changes how state is restored, so it
+  needs a parity check too.
+- The per-bar prop state write. The state changes on almost every bar, so it cannot be skipped without changing
+  what is persisted.
+
+## Next step (needs approval)
+
+Incremental scanning for `cycle.run`, with a parity test that the trade log stays byte-identical on the fixed-seed
+replays. Expected saving: most of the 30 % scan share.

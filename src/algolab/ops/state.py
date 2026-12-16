@@ -21,6 +21,9 @@ def minutes_since(iso_ts: str) -> float:
     return (now_utc() - datetime.fromisoformat(iso_ts)).total_seconds() / 60
 
 
+_FAST_REPLAY = False     # set only inside skip_unchanged_writes (the replay). Live writes never set it.
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     """Write to a temp file in the same folder, fsync, then rename over the target.
     A crash leaves either the old file or the new one, never a half-written file."""
@@ -31,7 +34,8 @@ def atomic_write_text(path: Path, text: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
             f.flush()
-            os.fsync(f.fileno())
+            if not _FAST_REPLAY:                 # the replay's state folder is private and thrown away: no fsync
+                os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -69,12 +73,14 @@ def skip_unchanged_writes():
     """Replay only. Inside this block a write whose text equals the last text this run wrote to the same file
     is skipped. The replay's state folder is private to the run, so nothing else can change the file between
     writes. Live code never enters this block."""
-    global _LAST_WRITTEN
+    global _LAST_WRITTEN, _FAST_REPLAY
     prev, _LAST_WRITTEN = _LAST_WRITTEN, {}
+    prev_fast, _FAST_REPLAY = _FAST_REPLAY, True
     try:
         yield
     finally:
         _LAST_WRITTEN = prev
+        _FAST_REPLAY = prev_fast
 
 
 def write_json(name: str, obj) -> None:
@@ -84,7 +90,7 @@ def write_json(name: str, obj) -> None:
     text = json.dumps(obj, indent=2, default=str)
     if _LAST_WRITTEN is not None and _LAST_WRITTEN.get(path) == text and path.exists():
         return
-    if path.exists():
+    if path.exists() and not _FAST_REPLAY:        # the replay keeps no .bak copies (its folder is private)
         shutil.copy2(path, path.with_name(name + ".bak"))
     atomic_write_text(path, text)
     if _LAST_WRITTEN is not None:
