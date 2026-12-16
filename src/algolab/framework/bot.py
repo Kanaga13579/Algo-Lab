@@ -82,10 +82,28 @@ class Bot:
     group_factory: Callable[[dict], PositionGroup | None] | None = None   # rec -> the MTF cycle's group, or None
     groups: dict = field(default_factory=dict, repr=False)               # group_id -> PositionGroup
     fills: dict = field(default_factory=dict, repr=False)                # ticket -> broker fill of a group close (A10)
+    # Open-position count for the order-count check (audit 2026-12-16). Read from the broker once per run, then counted
+    # up by each fill booked in this run. Any doubt clears it, so the next check reads the broker again.
+    _open_count: int | None = field(default=None, repr=False)
+    _open_known: bool = field(default=False, repr=False)
 
     def add(self, strategy: Strategy) -> "Bot":
         self.strategies.append(strategy)
         return self
+
+    async def _open_now(self) -> int | None:
+        """Open positions for the order-count check: one broker read per run, then counted up by each booked fill.
+        None (unknown) makes the caller refuse, as before (fail closed)."""
+        if not self._open_known:
+            self._open_count = await self.adapter.open_positions()
+            self._open_known = self._open_count is not None
+        return self._open_count
+
+    def _forget_open_count(self) -> None:
+        """Called whenever an entry may have reached the broker without a clean booked fill (an error, a refusal
+        from the entry executor). The next order-count check then reads the broker again."""
+        self._open_known = False
+        self._open_count = None
 
     async def _place(self, rec: dict) -> dict:
         if self.gate:
@@ -104,26 +122,37 @@ class Bot:
             return {**rec, "executed": False, "why": f"order skipped, missing {missing}"}
         if self.dry_run:
             return {**rec, "executed": False, "why": "dry run"}
-        open_now = await self.adapter.open_positions()
+        open_now = await self._open_now()
         if open_now is None:
             return {**rec, "executed": False, "why": "open positions unknown - failing closed"}
         if open_now >= self.max_open:
             return {**rec, "executed": False, "why": "max open positions reached"}
         if self.entry_executor is not None:
-            out = await _maybe_await(self.entry_executor(rec))
+            try:
+                out = await _maybe_await(self.entry_executor(rec))
+            except Exception:
+                self._forget_open_count()
+                raise
             if not out.get("ok"):
+                self._forget_open_count()           # a peg may have left a partial fill: re-read next time
                 return {**rec, "executed": False, "why": out["why"]}
             res = {k: v for k, v in out.items() if k != "ok"}
         else:
-            res = await asyncio.to_thread(self.adapter.market_order, rec["symbol"], rec["side"],
-                                          rec["lots"], rec["sl"], rec["tp"],
-                                          self.magic, self.deviation)
+            try:
+                res = await asyncio.to_thread(self.adapter.market_order, rec["symbol"], rec["side"],
+                                              rec["lots"], rec["sl"], rec["tp"],
+                                              self.magic, self.deviation)
+            except Exception:
+                self._forget_open_count()           # the order may have gone through: re-read next time
+                raise
         return await self._after_fill(rec, res)
 
     async def _after_fill(self, rec: dict, res: dict) -> dict:
         """Books a real fill: the record, the group. Shared by new entries and top-ups (plan 6.10)."""
         filled = {**rec, "executed": True, **res}
         filled["lots"] = float(res.get("volume") or rec["lots"])     # the volume that actually filled
+        if self._open_known and self._open_count is not None:
+            self._open_count += 1                                     # the position exists now (counted before on_fill)
         if self.on_fill:
             try:
                 await _maybe_await(self.on_fill(filled))
@@ -180,15 +209,20 @@ class Bot:
                 return {**rec, "executed": False, "why": f"top-up refused: group {gid} is not open"}
             if g is None and not (rec.get("ladder") and rec.get("htf_low") is not None and rec.get("ltf")):
                 return {**rec, "executed": False, "why": f"top-up refused: group {gid} context missing (fail closed)"}
-        open_now = await self.adapter.open_positions()
+        open_now = await self._open_now()
         if open_now is None:
             return {**rec, "executed": False, "why": "open positions unknown - failing closed"}
         if open_now >= self.max_open:
             return {**rec, "executed": False, "why": "max open positions reached"}
         if self.entry_executor is None:
             return {**rec, "executed": False, "why": "top-up refused: no entry executor (fail closed)"}
-        out = await _maybe_await(self.entry_executor(rec))
+        try:
+            out = await _maybe_await(self.entry_executor(rec))
+        except Exception:
+            self._forget_open_count()
+            raise
         if not out.get("ok"):
+            self._forget_open_count()
             return {**rec, "executed": False, "why": out["why"]}
         res = {k: v for k, v in out.items() if k != "ok"}
         return await self._after_fill(rec, res)

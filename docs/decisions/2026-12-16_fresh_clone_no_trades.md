@@ -43,3 +43,18 @@
 
 No live MT5 run and no measurement of the new timings. Read `state/framework_last_cycle.json` (`timing_ms`, `mt5`
 call counts) after one cycle on the Codespace to measure the effect.
+
+## Follow-up (same day): the deferred items
+
+- **Order count (`framework/bot.py`).** The Bot reads `open_positions` once per run, not once per order. Each fill
+  booked in the run adds one to the count. An unknown count refuses (fail closed). An error from the broker, or a
+  refusal from the entry executor, clears the count so the next order reads the broker again. Each Bot is built once
+  per cycle, so the count never outlives its cycle.
+- **Exposure math (`live/framework_runner.py`).** `exposure_per_symbol()` makes one pass over the groups and
+  tracked positions. `total_exposure()` and `symbol_exposure()` derive the portfolio and per-symbol figures from it,
+  and `open_exposure()` is kept as the same public function. `personal_entry_check()` now uses one pass instead of two.
+  Unknown risk still gives infinity, so the check still fails closed. `tests/test_order_count_and_exposure.py` compares
+  the new code with the original two-pass logic on finite and unknown inputs.
+- **Timings.** The sandbox has no MT5 terminal, so nothing here is measured live. `scripts/cycle_timing.py` prints the
+  phase timings and the broker call counts from `state/framework_last_cycle.json`. Compare `positions_get` before and
+  after this change on the Codespace: it should drop by one per order placed in a cycle.

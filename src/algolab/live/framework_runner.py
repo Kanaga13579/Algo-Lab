@@ -261,19 +261,48 @@ def _planned_risk_money(ad, symbol: str, entry: float, stop: float, lots: float,
     return planned_risk_money(entry, stop, lots, size, rate)     # shared formula (ops/risk_units.py)
 
 
+def exposure_per_symbol(ad, tracked: dict, groups: dict, account_ccy: str) -> dict:
+    """One pass over the open ladder groups and the tracked positions (audit 2026-12-16).
+    Returns {symbol: (group_risk, record_risk, lots, count)}. group_risk may be infinity (unknown, fail closed);
+    lots and count are the tracked positions only, as before. Each symbol's groups are priced once."""
+    symbols = {g.symbol for g in groups.values() if g.open_lots > 0}
+    symbols |= {r.get("symbol") for r in tracked.values()}
+    out: dict = {}
+    for sym in symbols:
+        group_risk = 0.0 if sym is None else open_planned_risk(ad, groups, account_ccy, symbol=sym)
+        recs = [r for r in tracked.values() if r.get("symbol") == sym]
+        rec_risk, lots = 0.0, 0.0
+        for rec in recs:
+            lots += float(rec.get("volume") or 0.0)
+            rec_risk += _record_risk(ad, rec, account_ccy)
+        out[sym] = (group_risk, rec_risk, lots, len(recs))
+    return out
+
+
+def total_exposure(per: dict) -> tuple[float, float, int]:
+    """(open stop risk, open lots, open position count) over all instruments, from exposure_per_symbol.
+    Unknown group risk gives infinity and zero lots (the same result open_exposure always gave)."""
+    count = sum(v[3] for v in per.values())
+    group_risk = sum(v[0] for v in per.values())
+    if group_risk == float("inf"):
+        return float("inf"), 0.0, count
+    return group_risk + sum(v[1] for v in per.values()), sum(v[2] for v in per.values()), count
+
+
+def symbol_exposure(per: dict, symbol: str) -> tuple[float, float, int]:
+    """(open stop risk, open lots, count) for one instrument, from exposure_per_symbol."""
+    group_risk, rec_risk, lots, count = per.get(symbol, (0.0, 0.0, 0.0, 0))
+    if group_risk == float("inf"):
+        return float("inf"), 0.0, count
+    return group_risk + rec_risk, lots, count
+
+
 def open_exposure(ad, tracked: dict, groups: dict, account_ccy: str,
                   symbol: str | None = None) -> tuple[float, float, int]:
     """(open stop risk, open lots, open position count) for the prop rules. Counts every tracked position.
     With symbol, only that instrument (the personal per-symbol caps, audit A4)."""
-    risk = open_planned_risk(ad, groups, account_ccy, symbol=symbol)
-    recs = [r for r in tracked.values() if symbol is None or r.get("symbol") == symbol]
-    if risk == float("inf"):
-        return risk, 0.0, len(recs)
-    lots = 0.0
-    for rec in recs:
-        lots += float(rec.get("volume") or 0.0)
-        risk += _record_risk(ad, rec, account_ccy)
-    return risk, lots, len(recs)
+    per = exposure_per_symbol(ad, tracked, groups, account_ccy)
+    return total_exposure(per) if symbol is None else symbol_exposure(per, symbol)
 
 
 def personal_entry_check(ad, tracked: dict, groups: dict, account_ccy: str, equity: float, personal: PersonalRules,
@@ -286,14 +315,16 @@ def personal_entry_check(ad, tracked: dict, groups: dict, account_ccy: str, equi
     an unknown conversion blocks the order (fail closed)."""
     if risk_money is None or not math.isfinite(risk_money):
         return False, "order risk unknown (no account conversion or spec): fail closed"
-    open_risk, _, _ = open_exposure(ad, tracked, groups, account_ccy)
+    # One pass over the open exposure serves both the portfolio and the per-symbol check (audit 2026-12-16).
+    per = exposure_per_symbol(ad, tracked, groups, account_ccy)
+    open_risk, _, _ = total_exposure(per)
     if not math.isfinite(open_risk):
         return False, "open risk unknown (fail closed)"
     portfolio_cap = personal.portfolio_cap_pct / 100.0 * equity
     if open_risk + risk_money > portfolio_cap + 1e-6:
         return False, (f"buffer room used: open risk {open_risk:.2f} + this order {risk_money:.2f} exceeds the "
                        f"portfolio cap {portfolio_cap:.2f} ({personal.portfolio_cap_pct:g}% of equity)")
-    sym_risk, sym_lots, _ = open_exposure(ad, tracked, groups, account_ccy, symbol=symbol)
+    sym_risk, sym_lots, _ = symbol_exposure(per, symbol)
     if not math.isfinite(sym_risk):
         return False, f"open risk of {symbol} unknown (fail closed)"
     sym_cap = personal.per_symbol_cap_pct / 100.0 * equity
