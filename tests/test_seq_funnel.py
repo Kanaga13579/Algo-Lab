@@ -95,10 +95,10 @@ def test_substage_implications_hold_on_every_seed():
 
 
 def _bottom_fail_frame(confirm):
-    # Owner rule (2026-12-16): C1, C2 and the break candle C3 each over 50 % body; C2 green; C3 red closing below C2's
+    # Owner rule (2026-12-16, corrected): C1 green; C2 and the break candle C3 each over 50 % body; C2 green; C3 red closing below C2's
     # open (1.075). Level = lowest body bottom C1 to C3 = 1.069. Confirm level = highest body top of C2 to C3 = 1.088.
     # C4 is the confirm candle.
-    rows = [(1.080, 1.082, 1.074, 1.075), (1.075, 1.090, 1.074, 1.088), (1.086, 1.087, 1.068, 1.069), confirm]
+    rows = [(1.075, 1.082, 1.074, 1.080), (1.075, 1.090, 1.074, 1.088), (1.086, 1.087, 1.068, 1.069), confirm]
     return pd.DataFrame(rows, columns=["open", "high", "low", "close"],
                         index=pd.date_range("2026-01-01", periods=4, freq="5min"))
 

@@ -9,8 +9,8 @@ FILL_M = (1.1100, 1.1120, 1.1090, 1.1110)
 C1 = (1.1000, 1.1010, 1.0940, 1.0950)
 C2 = (1.0950, 1.0960, 1.0890, 1.0900)
 C3 = (1.0900, 1.0990, 1.0895, 1.0970)
-# Sell-fail OCL shape (owner rule 2026-12-16): C1 any, C2 green, C3 red and closing below C2's open (1.0950).
-SF_C1 = (1.1000, 1.1010, 1.0940, 1.0950)     # body 71 %
+# Sell-fail OCL shape (owner rule 2026-12-16, corrected): C1 green, C2 green, C3 red closing below C2's open (1.0950).
+SF_C1 = (1.0930, 1.0960, 1.0925, 1.0950)     # green (body bottom 1.0930)
 SF_C2 = (1.0950, 1.0990, 1.0945, 1.0990)     # green, body 89 %, body top 1.0990
 SF_C3 = (1.0985, 1.0990, 1.0890, 1.0900)     # red, body 85 %, closes 1.0900 < C2 open 1.0950
 SF_CONFIRM = (1.0905, 1.1010, 1.0900, 1.1000)  # green, body 86 %, closes above the level 1.0990

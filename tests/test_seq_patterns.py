@@ -45,7 +45,7 @@ C1 = (1.1000, 1.1010, 1.0940, 1.0950)   # red
 C2 = (1.0950, 1.0960, 1.0890, 1.0900)   # red, open 1.0950
 C3_BREAK = (1.0900, 1.0990, 1.0895, 1.0970)   # green, closes above C2 open 1.0950
 # Sell-fail OCL shape (owner rule 2026-12-16): C1 any, C2 green, C3 red closing below C2's open.
-SF_C1 = (1.1000, 1.1010, 1.0940, 1.0950)
+SF_C1 = (1.0930, 1.0960, 1.0925, 1.0950)     # green
 SF_C2 = (1.0950, 1.0990, 1.0945, 1.0990)
 SF_C3 = (1.0985, 1.0990, 1.0890, 1.0900)
 
@@ -107,9 +107,11 @@ def test_fail_top_level_is_highest_body_top_of_the_pattern():
     assert got["conservative"] == pytest.approx(SF_C2[0])     # open of C2, the candle before the trigger
 
 
-def test_fail_top_c1_body_is_not_checked():
-    small_c1 = (1.1000, 1.1010, 1.0940, 1.0985)               # body 0.0015 / range 0.0070: C1 may be a low-body candle
-    assert P.ocl_fail_top(frame([small_c1, SF_C2, SF_C3]), 2) is not None
+def test_fail_top_c1_must_be_green_and_its_body_is_not_checked():
+    small_green_c1 = (1.0980, 1.0990, 1.0975, 1.0985)          # green, body 0.0005 / range 0.0015: body not checked
+    assert P.ocl_fail_top(frame([small_green_c1, SF_C2, SF_C3]), 2) is not None
+    red_c1 = (1.1000, 1.1010, 1.0940, 1.0950)                  # red: the owner rule needs C1 green
+    assert P.ocl_fail_top(frame([red_c1, SF_C2, SF_C3]), 2) is None
 
 
 def test_fail_top_void_when_c2_or_c3_body_is_small():
@@ -204,9 +206,16 @@ def test_fail_bottom_level_is_lowest_body_bottom_from_c1_to_the_breakout():
     assert got["confirm"] == pytest.approx(1.0990)             # same confirm rule as the top
 
 
-def test_fail_bottom_c1_body_must_be_over_half():
-    small_c1 = (1.1000, 1.1010, 1.0940, 1.0985)               # body 0.0015 / range 0.0070: not over half
-    assert P.ocl_fail_bottom_level(frame([small_c1, SF_C2, SF_C3]), 2) is None
+def test_fail_bottom_c1_is_green_with_no_body_rule():
+    small_green_c1 = (1.0980, 1.0990, 1.0975, 1.0985)          # green, small body: allowed (owner, corrected)
+    assert P.ocl_fail_bottom_level(frame([small_green_c1, SF_C2, SF_C3]), 2) is not None
+    red_c1 = (1.1000, 1.1010, 1.0940, 1.0950)                  # red: refused
+    assert P.ocl_fail_bottom_level(frame([red_c1, SF_C2, SF_C3]), 2) is None
+
+
+def test_fail_bottom_c2_body_must_be_over_half():
+    small_c2 = (1.0950, 1.0960, 1.0945, 1.0955)                # green, body 0.0005 / range 0.0015
+    assert P.ocl_fail_bottom_level(frame([SF_C1, small_c2, SF_C3]), 2) is None
 
 
 def test_freshness_counts_a_touch_only_on_the_newest_closed_bar():

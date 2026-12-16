@@ -88,3 +88,11 @@ Assumptions to confirm with the owner: (1) the confirm candle keeps the green-ca
 Tests updated to the new shape: `seq_fixtures.py` (SF_C1, SF_C2, SF_C3, SF_CONFIRM), `test_seq_patterns.py`,
 `test_seq_funnel.py`, `test_seq_mtf_conservative_ocl_bottom.py`, `test_seq_sequence.py`, `test_seq_ladder_feed.py`
 (the small-account case now checks LadderBook directly, because synthetic bars do not produce a ladder order).
+
+## Correction: C1 colour and the bottom level (owner, 2026-12-16)
+
+- **Shape (both kinds), corrected:** C1 green, C2 green, C3 red, C3 closes below the open of C2.
+- **Top:** bodies of C2 and C3 over 50 %. C1 is checked for colour only. Level = highest body top of C2 to C3.
+- **Bottom:** bodies of C2 and C3 over 50 %. C1 is checked for colour only (its body is not checked). Level = lowest
+  body bottom from C1 to the break candle C3. Conservative = the same level.
+- Confirm rule and the no-aggressive-phase rule for the bottom are unchanged.

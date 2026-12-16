@@ -173,19 +173,18 @@ def all_bodies_over_half(df: pd.DataFrame, start: int, end: int) -> bool:
 
 
 def _sell_break_shape(df: pd.DataFrame, last: int) -> bool:
-    """Owner rule (2026-12-16), the shape of both sell-fail OCLs on the 3 candles C1, C2, C3 = last-2, last-1, last:
-    C2 is green, C3 is red and C3 closes below the open of C2. C1 may be any candle (its body is checked only for the
-    bottom kind)."""
+    """Owner rule (2026-12-16, corrected), the shape of both sell-fail OCLs on the 3 candles C1, C2, C3 = last-2,
+    last-1, last: C1 is green, C2 is green, C3 is red and C3 closes below the open of C2."""
     if last < 2 or last >= len(df):
         return False
     o, _, _, c = _arrays(df)
-    a = last - 1
-    return bool(c[a] > o[a] and c[last] < o[last] and c[last] < o[a])
+    a, b = last - 2, last - 1
+    return bool(c[a] > o[a] and c[b] > o[b] and c[last] < o[last] and c[last] < o[b])
 
 
 def ocl_fail_top(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell-fail top (owner rule 2026-12-16). Shape: C2 green, C3 red, C3 closes below C2's open.
-    Bodies: C2 and C3 each over 50 %; C1 is not checked.
+    """Sell-fail top (owner rule 2026-12-16). Shape: C1 green, C2 green, C3 red, C3 closes below C2's open.
+    Bodies: C2 and C3 each over 50 %; C1 is only checked for colour (green).
     Level = the highest body top of C2 to C3 (the touch price). Confirm = the same level: the first close above it
     must be a green candle with a body over 50 % (fail_touch_from). Conservative = open of C2 (as before)."""
     if not _sell_break_shape(df, last):
@@ -200,15 +199,15 @@ def ocl_fail_top(df: pd.DataFrame, last: int) -> Optional[dict]:
 
 
 def ocl_fail_bottom_level(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell-fail bottom (owner rule 2026-12-16). Shape: the same as the top (C2 green, C3 red, C3 closes below C2's
-    open). Bodies: C1, C2 and the break candle C3 each over 50 %.
+    """Sell-fail bottom (owner rule 2026-12-16, corrected). Shape: the same as the top (C1 green, C2 green, C3 red,
+    C3 closes below C2's open). Bodies: C2 and the break candle C3 each over 50 %; C1 only needs to be green.
     Level = the lowest body bottom from C1 to the break candle. Conservative = the same level (no aggressive phase:
     this kind is conservative only, see sequence.CONSERVATIVE_ONLY_KINDS). Confirm = the highest body top of C2 to C3,
     the same confirm rule as the top kind."""
     if not _sell_break_shape(df, last):
         return None
     o, h, l, c = _arrays(df)
-    if not all(_body_over_half(o, h, l, c, k) for k in (last - 2, last - 1, last)):
+    if not all(_body_over_half(o, h, l, c, k) for k in (last - 1, last)):
         return None
     a = last - 2
     level = float(min(min(o[k], c[k]) for k in range(a, last + 1)))
