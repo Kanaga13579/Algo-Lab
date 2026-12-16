@@ -48,3 +48,33 @@ Result: about 15 % less wall time (63 s to 54 s in one run, 50 s in a second).
 
 Incremental scanning for `cycle.run`, with a parity test that the trade log stays byte-identical on the fixed-seed
 replays. Expected saving: most of the 30 % scan share.
+
+## Incremental scan: the touch memo (done)
+
+`cycle._setup_record` keeps, per setup, a copy of the bars its answer depends on: from `end - 8` up to the newest bar
+it has checked. Setup key = (kind, level). On the next bar the copy is compared with the current bars. If they match,
+only the bars added since are scanned: the first cover of the level (while untouched), then the first close below the
+pattern low (while open). Keys are the bars themselves, not timestamps, so symbols or replays with the same timestamps
+cannot share an entry. Entries are bounded (4 per key, 4096 keys).
+
+- Fixed-start kinds (`egpattern_open`, `ocl_key`) also keep the "not touched yet" state.
+- Sell-fail kinds (`egpattern_body`, `ocl_top`, `ocl_bottom`) keep only touched setups: their confirm can still move the
+  start while it is pending.
+- The plain scan is kept as `_scan` / `_setup_record_raw`, and `_TOUCH_MEMO_ON` switches the memo off.
+
+Checked: `tests/test_touch_memo_parity.py` compares memo on and off over every sliding window for all five kinds, and
+requires the memo to answer at least half of the setup evaluations without a scan. The replay report is identical to
+the baseline. Measured (2,000 bars): touch memo 0.3 s of 45 s, down from about 14 s in the scan before this change.
+
+## What is left (measured, not changed)
+
+| Stage | Seconds (of about 45 s) | Share | Why it is still there |
+|---|---|---|---|
+| Pattern detection, `all_setups` | 5.2 | 11 % | Each bar checks every candidate end with Python predicates |
+| LTF loop | 4.1 | 9 % | Scans the LTF bars for every HTF OCL cycle |
+| HTF sweep | 0.5 | 1 % | |
+| State writes | 4.7 | 10 % | Four files per bar |
+| Rebuilding strategies | 2.3 | 5 % | |
+
+Next candidates: vectorise the pattern predicates per frame (must match the scalar rules bit for bit, checked on random
+bars), and an incremental LTF loop. Both need their own parity test before they can be used.

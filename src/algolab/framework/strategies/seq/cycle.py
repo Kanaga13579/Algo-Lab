@@ -50,14 +50,13 @@ def _ocl_start(end: int, ocl: dict) -> int:
     return end - _C1_OFFSET[ocl["break"]]
 
 
-def _setup_record(mtf: pd.DataFrame, kind: str, end: int, level: float):
-    """Touch and invalidation of one MTF setup: (touch_time, inval_time or None, pattern_low), or None when the setup
-    is voided or was never touched."""
+def _scan(mtf: pd.DataFrame, kind: str, end: int, level: float):
+    """(touch position, invalidation position or None, pattern_low) of one MTF setup, or None when it is voided or
+    not touched yet. Positions are in `mtf`. This is the exact scan; the memo below reuses its answer."""
     pattern_low = setup_low(mtf, kind, end)
     if pattern_low is None:
         return None
-    _, mh, ml, _ = _arrays(mtf)
-    mc = mtf["close"].to_numpy(dtype=float)
+    _, mh, ml, mc = _arrays(mtf)
     n_m = len(mtf) - 1
     first = Q.setup_touch_from(mtf, kind, end)
     if first is None:
@@ -66,6 +65,95 @@ def _setup_record(mtf: pd.DataFrame, kind: str, end: int, level: float):
     if touch is None:
         return None
     inval = next((k for k in range(touch + 1, n_m + 1) if mc[k] < pattern_low), None)
+    return touch, inval, pattern_low
+
+
+def _setup_record_raw(mtf: pd.DataFrame, kind: str, end: int, level: float):
+    """Touch and invalidation of one MTF setup: (touch_time, inval_time or None, pattern_low), or None when the setup
+    is voided or was never touched."""
+    got = _scan(mtf, kind, end, level)
+    if got is None:
+        return None
+    touch, inval, pattern_low = got
+    return mtf.index[touch], (mtf.index[inval] if inval is not None else None), pattern_low
+
+
+# ---- Incremental touch memo (2026-12-16) -------------------------------------------------------------------------
+# A setup's touch and invalidation depend only on the bars from `end - _TOUCH_LOOK` up to the bar where the
+# invalidation (or the newest bar, while none is found) is decided. Closed bars never change, so a stored answer
+# stays right as long as those same bars are still there. The memo stores a copy of those bars and checks them
+# against the current frame before it reuses the answer. It is keyed by the bars themselves, not by timestamps,
+# so two symbols or two replays with the same timestamps can never share an entry. While no invalidation is found,
+# only the bars added since the last check are scanned.
+_TOUCH_MEMO_ON = True
+_TOUCH_LOOK = 8                     # the pattern and the confirm read at most this many bars before the setup end
+_TOUCH_MEMO: dict = {}              # (kind, level) -> list of entries, most recent last
+_TOUCH_MEMO_KEYS_MAX = 4096
+_TOUCH_MEMO_PER_KEY = 4
+
+
+def _setup_record(mtf: pd.DataFrame, kind: str, end: int, level: float):
+    if not _TOUCH_MEMO_ON or end < _TOUCH_LOOK:
+        return _setup_record_raw(mtf, kind, end, level)
+    o, h, l, c = _arrays(mtf)
+    n_m = len(mtf) - 1
+    lo = end - _TOUCH_LOOK
+    fixed_first = kind not in Q.FAIL_KINDS           # the touch can start at end+1 for these kinds only
+    key = (kind, float(level))
+    entries = _TOUCH_MEMO.get(key, [])
+    for n_, ent in enumerate(entries):
+        hi = end + ent["hi_rel"]
+        if hi > n_m or ent["snap"][0].size != hi - lo + 1:
+            continue
+        cur = (o[lo: hi + 1], h[lo: hi + 1], l[lo: hi + 1], c[lo: hi + 1])
+        if not all(np.array_equal(x, y) for x, y in zip(cur, ent["snap"])):
+            continue
+        # The same bars: everything decided by them is the same. Only the bars added since are scanned:
+        # first for a touch (if none yet), then for the invalidation (if the setup is touched and still open).
+        plow = ent["plow"]
+        if ent["touch_rel"] is None:
+            touch = next((k for k in range(hi + 1, n_m + 1) if l[k] <= level <= h[k]), None)
+            if touch is not None:
+                ent["touch_rel"] = touch - end
+                inv = next((k for k in range(touch + 1, n_m + 1) if c[k] < plow), None)
+                ent["inval_rel"] = (inv - end) if inv is not None else None
+        elif ent["inval_rel"] is None:
+            inv = next((k for k in range(hi + 1, n_m + 1) if c[k] < plow), None)
+            ent["inval_rel"] = (inv - end) if inv is not None else None
+        ent["hi_rel"] = n_m - end
+        ent["snap"] = tuple(np.array(a[lo: n_m + 1], copy=True) for a in (o, h, l, c))
+        if n_ != len(entries) - 1:                   # most recently used last
+            entries.append(entries.pop(n_))
+        if ent["touch_rel"] is None:
+            return None                              # not touched yet
+        touch_t = mtf.index[end + ent["touch_rel"]]
+        inval_rel = ent["inval_rel"]
+        inval_t = mtf.index[end + inval_rel] if inval_rel is not None else None
+        return touch_t, inval_t, plow
+
+    # A new setup: the exact scan (kept identical to _setup_record_raw), then the answer is stored.
+    pattern_low = setup_low(mtf, kind, end)
+    if pattern_low is None:
+        return None
+    first = Q.setup_touch_from(mtf, kind, end)
+    if first is None:
+        return None
+    touch = next((k for k in range(first, n_m + 1) if l[k] <= level <= h[k]), None)
+    if touch is None and not fixed_first:
+        return None                                  # a confirm can still move the start: decided again next time
+    inval = None
+    if touch is not None:
+        inval = next((k for k in range(touch + 1, n_m + 1) if c[k] < pattern_low), None)
+    if len(_TOUCH_MEMO) >= _TOUCH_MEMO_KEYS_MAX:
+        _TOUCH_MEMO.clear()
+    entries = _TOUCH_MEMO.setdefault(key, [])
+    entries.append({"touch_rel": (touch - end) if touch is not None else None,
+                    "inval_rel": (inval - end) if inval is not None else None,
+                    "plow": pattern_low, "hi_rel": n_m - end,
+                    "snap": tuple(np.array(a[lo: n_m + 1], copy=True) for a in (o, h, l, c))})
+    del entries[:-_TOUCH_MEMO_PER_KEY]
+    if touch is None:
+        return None
     return mtf.index[touch], (mtf.index[inval] if inval is not None else None), pattern_low
 
 
@@ -397,6 +485,7 @@ _SNAPS: "OrderedDict[bytes, dict]" = OrderedDict()   # least recently used first
 
 def clear_scan_memo() -> None:
     _SNAPS.clear()
+    _TOUCH_MEMO.clear()
     clear_ltf_runs()
 
 
