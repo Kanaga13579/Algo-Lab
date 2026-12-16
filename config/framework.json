@@ -28,7 +28,8 @@
         "catch_up_bars": 3,
         "catch_up_max_atr": 0.5,
         "sl_atr_mult": 0.5,
-        "broker_atr_mult": 1.0
+        "broker_atr_mult": 1.0,
+        "hm_gate": true
       }
     },
     {
@@ -43,7 +44,8 @@
         "catch_up_bars": 3,
         "catch_up_max_atr": 0.5,
         "sl_atr_mult": 0.5,
-        "broker_atr_mult": 1.0
+        "broker_atr_mult": 1.0,
+        "hm_gate": true
       }
     },
     {
@@ -58,7 +60,8 @@
         "catch_up_bars": 3,
         "catch_up_max_atr": 0.5,
         "sl_atr_mult": 0.5,
-        "broker_atr_mult": 1.0
+        "broker_atr_mult": 1.0,
+        "hm_gate": true
       }
     },
     {
@@ -73,7 +76,8 @@
         "catch_up_bars": 3,
         "catch_up_max_atr": 0.5,
         "sl_atr_mult": 0.5,
-        "broker_atr_mult": 1.0
+        "broker_atr_mult": 1.0,
+        "hm_gate": true
       }
     },
     {
@@ -88,7 +92,8 @@
         "catch_up_bars": 3,
         "catch_up_max_atr": 0.5,
         "sl_atr_mult": 0.5,
-        "broker_atr_mult": 1.0
+        "broker_atr_mult": 1.0,
+        "hm_gate": true
       }
     }
   ],

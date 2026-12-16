@@ -104,3 +104,14 @@ Tests updated to the new shape: `seq_fixtures.py` (SF_C1, SF_C2, SF_C3, SF_CONFI
 
 The code already did this. `ocl_fail_top` returns the aggressive level, and `mtf_conservative` returns C2's open.
 `tests/test_seq_sell_fail_top_two_levels.py` pins both values and the order of the two touches.
+
+## Hilega-Milega on/off per strategy (owner, 2026-12-16)
+
+- `SeqStrategy` takes `hm_gate` (default true; only a real bool is accepted). When false, the MTF Hilega-Milega
+  check is not run. Nothing else in the funnel changes.
+- `config/framework.json`: each of the five seq_* entries has `"hm_gate": true` in its params (the behaviour before).
+- Trade setup (dashboard, `live.html` and `trade_setup.py`): one On/Off button per seq strategy. A change is saved
+  with the other setup fields, audited to `state/setup_changes.jsonl` as `hm_gate:<strategy>`, and marks the last
+  validation stale (`needs_validate`), because the strategy params change the config fingerprint.
+- Tests: `tests/test_trade_setup.py` (read, save, stale flag, audit, refusals) and `tests/test_seq_strategies.py`
+  (default on, non-bool refused, the HM call is skipped when off).

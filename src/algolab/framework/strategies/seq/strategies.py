@@ -96,7 +96,7 @@ class SeqStrategy(MultiTimeframeStrategy):
 
     def __init__(self, symbol, htf: str = "H1", mtf: str = "M15", ltf: str = "M5", count: int = 300,
                  atr_period: int = 14, sizing_stop_buffer_pct: float = 0.05,
-                 hm_rsi_period: int = 9, hm_ema_period: int = 3, catch_up_bars: int = 1,
+                 hm_rsi_period: int = 9, hm_ema_period: int = 3, hm_gate: bool = True, catch_up_bars: int = 1,
                  catch_up_max_atr: float = 0.5, sl_atr_mult: float = 0.5, broker_atr_mult: float = 1.0, **extra):
         super().__init__(symbol, ltf, count, htf=htf, mtf=mtf, ltf=ltf, atr_period=atr_period,
                          sizing_stop_buffer_pct=sizing_stop_buffer_pct, **extra)
@@ -106,6 +106,11 @@ class SeqStrategy(MultiTimeframeStrategy):
         self.sizing_stop_buffer_pct = float(sizing_stop_buffer_pct)
         self.hm_rsi_period = int(hm_rsi_period)     # Hilega-Milega gate (same defaults as the scanner)
         self.hm_ema_period = int(hm_ema_period)
+        # On/off switch for the Hilega-Milega momentum check on the MTF (owner, 2026-12-16, Trade setup). True = the
+        # check is applied (the default, and the behaviour before the switch existed). Only a real bool is accepted.
+        if not isinstance(hm_gate, bool):
+            raise ValueError(f"hm_gate must be true or false, got {hm_gate!r}")
+        self.hm_gate = hm_gate
         self.catch_up_bars = int(catch_up_bars)     # newest closed bar plus this many - 1 earlier bars (audit 2026-12-12)
         self.catch_up_max_atr = float(catch_up_max_atr)
         self.sl_atr_mult = float(sl_atr_mult)            # stop-loss level: HTF low minus this x ATR (owner, 2026-12-12)
@@ -148,7 +153,7 @@ class SeqStrategy(MultiTimeframeStrategy):
         if cons_t is not None and cons_t <= ltf.index[-1]:
             F.hit("mtf_conservative_touch")           # the MTF conservative level touched (before HTF/HM gates)
             F.unique_hit("mtf_conservative_touch", got[0])
-        if not self.hm_confirms("BUY", mtf):          # Hilega-Milega gate (MTF only): no ladder orders without it
+        if self.hm_gate and not self.hm_confirms("BUY", mtf):   # Hilega-Milega gate (MTF only), when switched on
             F.block("hm_not_confirmed")
             return []
         F.hit("mtf_hm_ok")

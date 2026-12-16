@@ -5,6 +5,7 @@ import json
 import pytest
 
 from algolab.dashboard import trade_setup as ts
+from algolab.ops import state as st
 
 
 def _write(p, obj):
@@ -81,7 +82,8 @@ def test_symbols_are_not_validated_here(root):
 
 def test_read_setup_maps_config_keys(root):
     s = ts.read_setup(root)
-    assert s == {"htf": "H4", "mtf": "D1", "ltf": "M15", "risk_pct": 0.5, "risk_cap_pct": 3.0}
+    assert s == {"htf": "H4", "mtf": "D1", "ltf": "M15", "risk_pct": 0.5, "risk_cap_pct": 3.0,
+                 "hm_gate": {"seq_engulfing": True, "seq_ocl": True}}
     assert "symbols" not in s
 
 
@@ -160,3 +162,42 @@ def test_order_is_mtf_then_htf_then_ltf(root):
         ts.save_setup(_setup(htf="H4", mtf="H1", ltf="M5"), root, allow_writes=True)
     with pytest.raises(ts.SetupError, match="MTF > HTF > LTF"):
         ts.save_setup(_setup(htf="H4", mtf="M15", ltf="M15"), root, allow_writes=True)
+
+
+# ---------- Hilega-Milega switch per seq strategy (owner, 2026-12-16) ----------
+
+def test_read_setup_shows_hm_on_by_default_for_every_seq_strategy(root):
+    assert ts.read_setup(root)["hm_gate"] == {"seq_engulfing": True, "seq_ocl": True}
+
+
+def test_save_turns_one_strategy_hm_off_and_marks_validation_stale(root):
+    out = ts.save_setup(_setup(hm_gate={"seq_ocl": False}), root, allow_writes=True)
+    fw = json.loads((root / "config" / "framework.json").read_text())
+    ocl = next(e for e in fw["strategies"] if e["type"] == "seq_ocl")
+    eng = next(e for e in fw["strategies"] if e["type"] == "seq_engulfing")
+    assert ocl["params"]["hm_gate"] is False
+    assert "hm_gate" not in eng["params"]                     # the other strategy is untouched
+    assert out["needs_validate"] is True
+    assert ts.read_setup(root)["hm_gate"] == {"seq_engulfing": True, "seq_ocl": False}
+
+
+def test_save_without_hm_key_leaves_the_switches_alone(root):
+    ts.save_setup(_setup(hm_gate={"seq_ocl": False}), root, allow_writes=True)
+    out = ts.save_setup(_setup(risk_pct=0.6), root, allow_writes=True)     # no hm_gate in the request
+    assert ts.read_setup(root)["hm_gate"]["seq_ocl"] is False
+    assert out["needs_validate"] is True                                      # risk changed, so still stale
+
+
+def test_hm_change_is_audited(root):
+    ts.save_setup(_setup(hm_gate={"seq_engulfing": False}), root, allow_writes=True)
+    rows = [json.loads(line) for line in (st.STATE_DIR / "setup_changes.jsonl").read_text().splitlines()]
+    hm = [r for r in rows if r["field"] == "hm_gate:seq_engulfing"]
+    assert hm and hm[-1]["old"] is True and hm[-1]["new"] is False
+
+
+@pytest.mark.parametrize("bad", [{"seq_nope": True}, {"seq_ocl": "off"}, {"seq_ocl": 0}, ["seq_ocl"]])
+def test_bad_hm_request_is_refused_and_nothing_is_written(root, bad):
+    snapshot = {p: p.read_text() for p in (root / "config").rglob("*.json")}
+    with pytest.raises(ts.SetupError):
+        ts.save_setup(_setup(hm_gate=bad), root, allow_writes=True)
+    assert {p: p.read_text() for p in (root / "config").rglob("*.json")} == snapshot

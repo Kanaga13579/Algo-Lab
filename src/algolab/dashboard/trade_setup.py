@@ -19,7 +19,10 @@ The LTF is also the cycle length: the scheduler refuses to run a cycle whose int
 closed), so save_setup sets framework timeframe and cycle_interval_minutes to the LTF. The scheduler's own
 ALGOLAB_CYCLE_MINUTES must be changed to match (systemd unit or Windows task); the dashboard cannot do that.
 
-Changing htf, mtf, ltf or risk changes the config fingerprint in backtest/validate.py, so the last validation goes
+The Hilega-Milega switch (hm_gate, one per seq_* strategy, owner 2026-12-16) is stored in each strategy's params in
+framework.json. Turning it on or off changes the strategy's params, so it also makes the last validation stale.
+
+Changing htf, mtf, ltf, risk or hm_gate changes the config fingerprint in backtest/validate.py, so the last validation goes
 stale and trading stops until `algolab validate` runs again. save_setup reports this as needs_validate.
 
 Writes need DASH_ALLOW_WRITES=true (the same gate as Promote). Every value is checked before any file is touched.
@@ -60,6 +63,11 @@ def _seq_entries(fw: dict) -> list[dict]:
     return [e for e in fw.get("strategies", []) if str(e.get("type", "")).startswith(SEQ_PREFIX)]
 
 
+def hm_gate_map(fw: dict) -> dict:
+    """{strategy type: True/False} for every seq_* strategy. Missing key = on (the behaviour before the switch)."""
+    return {e["type"]: bool((e.get("params") or {}).get("hm_gate", True)) for e in _seq_entries(fw)}
+
+
 def risk_cap_pct(ops: dict) -> float:
     """Per-trade risk may not exceed the daily loss limit in ops.json, or RISK_ABS_MAX_PCT."""
     dl = ((ops.get("risk") or {}).get("max_daily_loss"))
@@ -82,6 +90,7 @@ def read_setup(root: Path = ROOT) -> dict:
         "ltf": params.get("ltf"),
         "risk_pct": round(float(fw["risk_per_trade"]) * 100, 4),
         "risk_cap_pct": risk_cap_pct(ops),
+        "hm_gate": hm_gate_map(fw),
     }
 
 
@@ -95,6 +104,18 @@ def validate_setup(s: dict, root: Path = ROOT) -> list[str]:
     if all(x in TF_MINUTES for x in (htf, mtf, ltf)):
         if not (TF_MINUTES[mtf] > TF_MINUTES[htf] > TF_MINUTES[ltf]):
             errs.append("Timeframes must go MTF > HTF > LTF (e.g. D1, H4, M15)")
+
+    hm = s.get("hm_gate")
+    if hm is not None:
+        known = set(hm_gate_map(_load(Path(root) / "config" / "framework.json")))
+        if not isinstance(hm, dict):
+            errs.append("Hilega-Milega switches must be a map of strategy to on/off")
+        else:
+            for name, val in hm.items():
+                if name not in known:
+                    errs.append(f"{name} is not a seq strategy in framework.json")
+                elif not isinstance(val, bool):
+                    errs.append(f"Hilega-Milega for {name} must be on or off")
 
     risk = s.get("risk_pct")
     cap = risk_cap_pct(_load(Path(root) / "config" / "ops.json"))
@@ -127,6 +148,18 @@ def _audit_setup(before: dict, after: dict) -> None:
             f.write(json.dumps({"ts": ts_now, "field": field, "old": old, "new": new}) + "\n")
 
 
+def _audit_hm(before: dict, after: dict) -> None:
+    """One audit row per strategy whose Hilega-Milega switch changed (state/setup_changes.jsonl)."""
+    rows = [(k, before.get(k), after.get(k)) for k in sorted(set(before) | set(after)) if before.get(k) != after.get(k)]
+    if not rows:
+        return
+    st.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    ts_now = datetime.now(timezone.utc).isoformat()
+    with (st.STATE_DIR / "setup_changes.jsonl").open("a", encoding="utf-8") as f:
+        for name, old, new in rows:
+            f.write(json.dumps({"ts": ts_now, "field": f"hm_gate:{name}", "old": old, "new": new}) + "\n")
+
+
 def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
     """Validate, then apply under the Phase 8 rules (plan 5c):
       - timeframe pair (htf, mtf, ltf): a change becomes a PENDING set. The live params and the cycle interval
@@ -136,7 +169,8 @@ def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
     from algolab.framework import scope
     if not allow_writes:
         raise SetupError("Saving is disabled. Set DASH_ALLOW_WRITES=true to allow it.")
-    clean = {"htf": s.get("htf"), "mtf": s.get("mtf"), "ltf": s.get("ltf"), "risk_pct": s.get("risk_pct")}
+    clean = {"htf": s.get("htf"), "mtf": s.get("mtf"), "ltf": s.get("ltf"), "risk_pct": s.get("risk_pct"),
+             "hm_gate": s.get("hm_gate")}
     errs = validate_setup(clean, root)
     if errs:
         raise SetupError("; ".join(errs))
@@ -159,6 +193,11 @@ def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
     risk_frac = round(clean["risk_pct"] / 100, 6)
     fw = _load(fw_path)
     fw["risk_per_trade"] = risk_frac
+    hm_req = clean["hm_gate"]
+    if hm_req is not None:
+        for e in _seq_entries(fw):
+            if e["type"] in hm_req:
+                e.setdefault("params", {})["hm_gate"] = bool(hm_req[e["type"]])
     live = _load(live_path)
     live["risk_per_trade"] = risk_frac
 
@@ -168,9 +207,11 @@ def save_setup(s: dict, root: Path = ROOT, *, allow_writes: bool) -> dict:
 
     after = read_setup(root)
     _audit_setup(before, after)
+    _audit_hm(before["hm_gate"], after["hm_gate"])
     if pending is not None:                  # the request is audited against the set it would replace
         _audit_setup({k: active[k] for k in ("htf", "mtf", "ltf")}, {k: pending[k] for k in ("htf", "mtf", "ltf")})
     risk_changed = before["risk_pct"] != after["risk_pct"]
+    hm_changed = before["hm_gate"] != after["hm_gate"]
     return {"written": [p.relative_to(root).as_posix() for p in (fw_path, live_path)],
-            "needs_validate": bool(risk_changed or pending),
+            "needs_validate": bool(risk_changed or pending or hm_changed),
             "timeframe_pending": pending}

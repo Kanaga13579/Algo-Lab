@@ -244,3 +244,25 @@ def test_ladder_places_nothing_when_hm_disagrees(monkeypatch):
         pytest.skip("no seeded touch")
     monkeypatch.setattr(SeqStrategy, "hm_confirms", lambda self, side, mtf: False)
     assert ladder_strat("seq_engulfing").signal_frames(frames_) == []
+
+
+def test_hm_switch_defaults_on_and_rejects_a_non_bool():
+    assert strat("seq_engulfing").hm_gate is True
+    with pytest.raises(ValueError):
+        strat("seq_engulfing", hm_gate="off")
+
+
+def test_hm_off_skips_the_momentum_check_entirely(monkeypatch):
+    """With the switch off, the Hilega-Milega check is not run at all (so a bearish MTF cannot block)."""
+    from algolab.framework.strategies.seq.strategies import SeqStrategy
+    frames_, _ = ladder_case("egpattern_open")
+    if frames_ is None:
+        pytest.skip("no seeded touch")
+
+    def must_not_run(self, side, mtf):
+        raise AssertionError("hm_confirms called with the switch off")
+
+    monkeypatch.setattr(SeqStrategy, "hm_confirms", must_not_run)
+    s = ladder_strat("seq_engulfing")
+    s.hm_gate = False
+    s.signal_frames(frames_)                 # must not raise
