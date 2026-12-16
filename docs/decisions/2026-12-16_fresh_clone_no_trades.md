@@ -96,3 +96,11 @@ Tests updated to the new shape: `seq_fixtures.py` (SF_C1, SF_C2, SF_C3, SF_CONFI
 - **Bottom:** bodies of C2 and C3 over 50 %. C1 is checked for colour only (its body is not checked). Level = lowest
   body bottom from C1 to the break candle C3. Conservative = the same level.
 - Confirm rule and the no-aggressive-phase rule for the bottom are unchanged.
+
+## Sell-fail top: two levels (owner, 2026-12-16)
+
+- **Aggressive level:** highest body top of C2 to C3. The first touch uses it.
+- **Conservative level:** open of C2. A later, separate touch uses it.
+
+The code already did this. `ocl_fail_top` returns the aggressive level, and `mtf_conservative` returns C2's open.
+`tests/test_seq_sell_fail_top_two_levels.py` pins both values and the order of the two touches.
