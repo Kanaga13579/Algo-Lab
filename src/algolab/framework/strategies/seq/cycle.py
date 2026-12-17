@@ -14,6 +14,8 @@ Output: CycleEvents with the tree events (for tree.plan) in time order, and the 
 """
 from __future__ import annotations
 
+import hashlib
+import logging
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
@@ -25,6 +27,9 @@ from algolab.framework.strategies.seq import funnel as F
 from algolab.framework.strategies.seq import patterns as P
 from algolab.framework.strategies.seq import sequence as Q
 from algolab.framework.strategies.seq.patterns import _C1_OFFSET, _arrays
+from algolab.ops import state as st
+
+log = logging.getLogger(__name__)
 
 NO_SWEEP_KINDS = {"ocl_bottom"}
 HIGHER_LEVEL_EVENTS = ("htf_ocl", "htf_cons_touch", "htf_invalidated", "mtf_cons_touch")
@@ -305,13 +310,17 @@ def mtf_cons_touch_time(kind: str, mtf: pd.DataFrame, touch_time, mtf_inval_time
     return None
 
 
+_LTF_BUF_CAP = 1024               # bars of history a kept run holds for its continuity check (frames are window_bars long)
+
+
 class _LtfRun:
-    """One LTF OCL loop, kept between cycles (audit 2026-12-12, item B). The loop's own clock is `seq`, the number of
-    bars it has processed, not an index into the current frame. So the state stays valid when the window slides, and
-    a bar is processed once. A candidate records `born` (its seq) and `delay` (bars until it may touch), which is
-    the same rule the full loop applied with indices.
-    Without a kept run (first call, after a restart, or when the window no longer holds the last bar processed) the
-    loop starts from the frame, as the old full loop did."""
+    """One LTF OCL loop, kept between cycles and across restarts (2026-12-16: persisted under state/ltf_runs/).
+    The loop's own clock is `seq`, the number of bars it has processed, not an index into the frame, so the state
+    does not depend on how many bars a call receives. A candidate records `born` (its seq) and `touch_after`: the seq
+    from which it may touch. A non-sell-fail candidate may touch from the bar after it formed. A sell-fail candidate
+    waits for its confirm bar (the first close above its confirm level, green with a body over 50 %), and may touch
+    from the bar after that. A first close that fails the confirm voids the candidate.
+    A kept run is reused only if the frame holds the same bars it read, by time and by price (see _resume_pos)."""
 
     def __init__(self, after_time, htf_low: float, htf_inval_time, mtf_inval_time) -> None:
         self.after_time = after_time
@@ -328,29 +337,44 @@ class _LtfRun:
         self.done = False
         self.events: List[Tuple] = []
         self.tree: List[Tuple] = []
-        # Every LTF bar this run has read, in order (o, h, l, c). A kept run is resumed only if the frame still holds
-        # these same bars: the key holds the setup's inputs, not the bars, so a different LTF frame must not reuse it.
+        # Every LTF bar this run has read, in order: the bar times (ns) and (o, h, l, c). The continuity check compares
+        # them with the frame, so a different LTF frame under the same key is never reused.
+        self._tbuf = np.empty(0, dtype=np.int64)
         self._buf = np.empty((0, 4))
         self._n = 0
 
     def keep(self, ltf: pd.DataFrame, start: int) -> None:
-        """Remember the bars of ltf from position `start` to the newest (the bars advance() just read)."""
+        """Remember the bars of ltf from position `start` to the newest (the bars advance() just read). Only the last
+        _LTF_BUF_CAP are kept: the continuity check needs no more than one frame."""
         o, h, l, c = _arrays(ltf)
         k = len(ltf) - start
         if k <= 0:
             return
+        ns = ltf.index.asi8[start:]
         need = self._n + k
         if need > len(self._buf):
             grown = np.empty((max(need, 2 * len(self._buf), 64), 4))
             grown[:self._n] = self._buf[:self._n]
             self._buf = grown
+            gt = np.empty(len(grown), dtype=np.int64)
+            gt[:self._n] = self._tbuf[:self._n]
+            self._tbuf = gt
         self._buf[self._n:need] = np.column_stack((o[start:], h[start:], l[start:], c[start:]))
+        self._tbuf[self._n:need] = ns
         self._n = need
+        if self._n > _LTF_BUF_CAP:
+            drop = self._n - _LTF_BUF_CAP
+            self._buf[:_LTF_BUF_CAP] = self._buf[drop:self._n].copy()
+            self._tbuf[:_LTF_BUF_CAP] = self._tbuf[drop:self._n].copy()
+            self._n = _LTF_BUF_CAP
 
     def matches(self, ltf: pd.DataFrame, last_pos: int) -> bool:
-        """True when frame rows 0..last_pos are exactly the last last_pos + 1 bars this run read."""
+        """True when frame rows 0..last_pos are exactly the last last_pos + 1 bars this run read: the same times and the
+        same prices. This is the fail-closed continuity check, used for kept runs and for runs loaded from disk."""
         k = last_pos + 1
-        if k > self._n:
+        if k <= 0 or k > self._n:
+            return False
+        if not np.array_equal(self._tbuf[self._n - k: self._n], ltf.index.asi8[:k]):
             return False
         o, h, l, c = _arrays(ltf)
         b = self._buf[self._n - k: self._n]
@@ -359,7 +383,7 @@ class _LtfRun:
 
     def advance(self, ltf: pd.DataFrame, start: int) -> None:
         """Processes the bars of ltf from position `start` to the newest. Bars before the key time are skipped."""
-        _, lh, ll, lc = _arrays(ltf)
+        lo, lh, ll, lc = _arrays(ltf)
         n_l = len(ltf) - 1
         for k in range(start, n_l + 1):
             t = ltf.index[k]
@@ -372,10 +396,10 @@ class _LtfRun:
                 self.status, self.end_time, self.done = "htf_invalidated", self.htf_inval_time, True
                 break
             self.seq += 1
-            self._step(ltf, k, n_l, t, lh, ll, lc)
+            self._step(ltf, k, n_l, t, lo, lh, ll, lc)
         self.last_t = ltf.index[n_l]
 
-    def _step(self, ltf, k, n_l, t, lh, ll, lc) -> None:
+    def _step(self, ltf, k, n_l, t, lo, lh, ll, lc) -> None:
         """One bar. Owner rule 2026-12-12: one LTF OCL is live at a time, as for the HTF. It is live from its
         aggressive touch until its own close below its low. Then the next LTF OCL must form below that low (the
         floor, kept until the next invalidation). Its stop is the HTF invalidation, not this one."""
@@ -403,7 +427,8 @@ class _LtfRun:
             F.unique_hit("ltf_pending_invalidated", p["id"])
         self.pending = [p for p in self.pending if not (seq > p["born"] and lc[k] < p["low"])]
         chosen = next((p for p in self.pending
-                       if seq > p["born"] and seq - p["born"] >= p["delay"] and ll[k] <= p["agg"] <= lh[k]), None)
+                       if p["touch_after"] is not None and seq > p["touch_after"]
+                       and ll[k] <= p["agg"] <= lh[k]), None)
         if chosen is not None:
             self.active = [chosen]
             chosen["agg_touched"] = True
@@ -411,22 +436,95 @@ class _LtfRun:
             self.events.append(("aggressive", chosen["id"], chosen["agg"], t))
             self.tree.append(("ltf_agg_touch", chosen["id"], t))
             return
+        # Sell-fail confirm (owner rule 2026-12-16), read on this bar only: the first close above the confirm level must
+        # be a green candle with a body over 50 %. Then the candidate may touch from the next bar. Any other first close
+        # voids it. This runs after the touch check, so the confirm bar itself cannot touch.
+        survivors = []
+        for p in self.pending:
+            if p["fail"] and p["touch_after"] is None and seq > p["born"] and lc[k] > p["thr"]:
+                if lc[k] > lo[k] and P._body_over_half(lo, lh, ll, lc, k):
+                    p["touch_after"] = seq
+                else:
+                    F.unique_hit("ltf_pending_invalidated", p["id"])
+                    continue
+            survivors.append(p)
+        self.pending = survivors
         # One LTF OCL at a time, pending or live (owner rule 2026-12-12): its HTF budget is drawn when it forms, so a
         # second OCL formed behind a pending one would find no slot left to touch with.
-        found = P.ltf_patterns(ltf, k) if not self.pending else []
+        found = P.ltf_patterns(ltf, k, confirm_scan=False) if not self.pending else []
         floor = self.prev_low
         formed = [o for o in found if floor is None or _valid_below_floor(o["key_level"], float(lc[k]), floor)]
         if k == n_l and len(formed) < len(found):
             F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the floor
             F.unique_hit("ltf_duplicate_or_cooldown_blocked", f"{t}|{len(found) - len(formed)}")
         for o in formed:
-            s = o["start"]
+            s_ = o["start"]
+            fail = bool(o.get("confirm_pending"))
             cand = {"id": f"{ltf.index[k]}|{o['break']}", "born": seq,
-                    "delay": max(1, int(o["touch_from"]) - k), "agg": o["key_level"],
-                    "cons": o["conservative"], "low": float(min(ll[s: s + o["pattern_len"]])),
-                    "agg_touched": False, "cons_touched": False}
+                    "agg": float(o["key_level"]), "cons": float(o["conservative"]),
+                    "low": float(min(ll[s_: s_ + o["pattern_len"]])),
+                    "agg_touched": False, "cons_touched": False,
+                    "fail": fail, "thr": float(o["confirm"]) if fail else None,
+                    "touch_after": None if fail else seq}
             self.pending.append(cand)
             self.tree.append(("ltf_ocl", cand["id"], t))
+
+    # ---- persistence (2026-12-16) -----------------------------------------------------------------------------
+    def to_dict(self) -> dict:
+        def ts(x):
+            return None if x is None else int(pd.Timestamp(x).value)
+
+        def cand(p):
+            return {"id": str(p["id"]), "born": int(p["born"]), "agg": float(p["agg"]), "cons": float(p["cons"]),
+                    "low": float(p["low"]), "agg_touched": bool(p["agg_touched"]),
+                    "cons_touched": bool(p["cons_touched"]), "fail": bool(p["fail"]),
+                    "thr": None if p["thr"] is None else float(p["thr"]),
+                    "touch_after": None if p["touch_after"] is None else int(p["touch_after"])}
+
+        n = self._n
+        return {
+            "after": ts(self.after_time), "htf_low": float(self.htf_low),
+            "htf_inval": ts(self.htf_inval_time), "mtf_inval": ts(self.mtf_inval_time),
+            "last_t": ts(self.last_t), "seq": int(self.seq),
+            "active": [cand(p) for p in self.active], "pending": [cand(p) for p in self.pending],
+            "prev_low": None if self.prev_low is None else float(self.prev_low),
+            "status": self.status, "end_time": ts(self.end_time), "done": bool(self.done),
+            "events": [[e[0], str(e[1]), float(e[2]), ts(e[3])] for e in self.events],
+            "tree": [[e[0], str(e[1]), ts(e[2])] for e in self.tree],
+            "buf_t": self._tbuf[:n].tolist(), "buf": self._buf[:n].tolist(),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "_LtfRun":
+        def tsv(x):
+            return None if x is None else pd.Timestamp(int(x))
+
+        def cand(q):
+            return {"id": str(q["id"]), "born": int(q["born"]), "agg": float(q["agg"]), "cons": float(q["cons"]),
+                    "low": float(q["low"]), "agg_touched": bool(q["agg_touched"]),
+                    "cons_touched": bool(q["cons_touched"]), "fail": bool(q["fail"]),
+                    "thr": None if q["thr"] is None else float(q["thr"]),
+                    "touch_after": None if q["touch_after"] is None else int(q["touch_after"])}
+
+        run = cls(tsv(d["after"]), float(d["htf_low"]), tsv(d["htf_inval"]), tsv(d["mtf_inval"]))
+        run.last_t = tsv(d["last_t"])
+        run.seq = int(d["seq"])
+        run.active = [cand(q) for q in d["active"]]
+        run.pending = [cand(q) for q in d["pending"]]
+        run.prev_low = None if d["prev_low"] is None else float(d["prev_low"])
+        run.status = str(d["status"])
+        run.end_time = tsv(d["end_time"])
+        run.done = bool(d["done"])
+        run.events = [(e[0], e[1], float(e[2]), tsv(e[3])) for e in d["events"]]
+        run.tree = [(e[0], e[1], tsv(e[2])) for e in d["tree"]]
+        tbuf = np.asarray(d["buf_t"], dtype=np.int64)
+        buf = np.asarray(d["buf"], dtype=float).reshape(-1, 4)
+        if len(tbuf) != len(buf) or len(buf) > _LTF_BUF_CAP:
+            raise ValueError("bar history does not match its length")
+        if run.last_t is not None and (len(tbuf) == 0 or int(tbuf[-1]) != run.last_t.value):
+            raise ValueError("the last bar read is not the last bar of the history")
+        run._tbuf, run._buf, run._n = tbuf, buf, len(tbuf)
+        return run
 
 
 # Kept runs, most recent last. The key is the setup's own inputs (its HTF key time and low, and the two invalidation
@@ -434,35 +532,101 @@ class _LtfRun:
 # symbols differ in price, so their keys do not collide in practice.
 _LTF_RUNS: "OrderedDict[tuple, _LtfRun]" = OrderedDict()
 _LTF_SLOTS = 64
+_LTF_FILE_PREFIX = "ltf_run_"    # one file per kept run, in state/ (state.write_json cannot take a sub-folder)
 
 
-def clear_ltf_runs() -> None:
+def clear_ltf_runs(forget_disk: bool = False) -> None:
+    """Drops the kept runs from memory. With forget_disk=True the persisted runs go too, so the next call rebuilds
+    from the frame (a batch run). Tests use it to compare with a from-scratch run."""
     _LTF_RUNS.clear()
+    if forget_disk and st.STATE_DIR.is_dir():
+        for f in st.STATE_DIR.glob(f"{_LTF_FILE_PREFIX}*.json"):
+            f.unlink()
+        for f in st.STATE_DIR.glob(f"{_LTF_FILE_PREFIX}*.json.bak"):
+            f.unlink()
+
+
+def _key_text(key) -> str:
+    after, htf_low, htf_inval, mtf_inval = key
+
+    def ts(x):
+        return "-" if x is None else str(int(pd.Timestamp(x).value))
+
+    return f"{ts(after)}|{float(htf_low)!r}|{ts(htf_inval)}|{ts(mtf_inval)}"
+
+
+def _key_file(key) -> str:
+    return f"{_LTF_FILE_PREFIX}{hashlib.sha256(_key_text(key).encode()).hexdigest()}.json"
+
+
+def _resume_pos(run: _LtfRun, ltf: pd.DataFrame) -> int:
+    """Position in ltf of the last bar the run read, when the frame continues the run cleanly (the same bars, by time
+    and price, up to that bar). -1 otherwise: the run must then be rebuilt from the frame (fail closed)."""
+    if run.last_t is None:
+        return -1
+    ns = ltf.index.asi8
+    v = run.last_t.value
+    k_ = int(np.searchsorted(ns, v, side="left"))
+    pos = k_ if (k_ < len(ns) and ns[k_] == v) else -1
+    if pos < 0 or not run.matches(ltf, pos):
+        return -1
+    return pos
+
+
+def _load_run(key, ltf: pd.DataFrame):
+    """The persisted run for this key if its bars continue the frame; None otherwise (missing, unreadable, or the
+    bars do not match). An unreadable file is logged and the run is rebuilt, never guessed."""
+    if getattr(st, "_FAST_REPLAY", False):
+        return None
+    try:
+        obj = st.read_json(_key_file(key), None, strict=True)
+    except st.StateCorrupt as e:
+        log.error("LTF run state unreadable, rebuilt from the frame: %s", e)
+        return None
+    if not obj or obj.get("key") != _key_text(key):
+        return None
+    try:
+        run = _LtfRun.from_dict(obj["run"])
+    except (KeyError, TypeError, ValueError) as e:
+        log.error("LTF run state for %s is malformed, rebuilt from the frame: %s", _key_text(key), e)
+        return None
+    if _resume_pos(run, ltf) < 0:
+        log.warning("LTF run state for %s does not continue the frame's bars, rebuilt from the frame", _key_text(key))
+        return None
+    return run
+
+
+def _persist(key, run: _LtfRun) -> None:
+    """Writes the run under state/ltf_runs/. Skipped in the replay (its state folder is private and never restarted)."""
+    if getattr(st, "_FAST_REPLAY", False):
+        return
+    st.write_json(_key_file(key), {"key": _key_text(key), "run": run.to_dict()})
 
 
 def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time) -> _LtfRun:
     key = (after_time, htf_low, htf_inval_time, mtf_inval_time)
     run = _LTF_RUNS.get(key)
-    if run is not None and run.last_t is not None and ltf.index[-1] >= run.last_t:
-        # Position of the last bar read: one binary search on the integer timestamps (the same answer as
-        # get_indexer for a sorted, unique index, without the pandas call that was 2.8 s of the replay).
-        ns = ltf.index.asi8
-        k_ = int(np.searchsorted(ns, run.last_t.value, side="left"))
-        pos = k_ if (k_ < len(ns) and ns[k_] == run.last_t.value) else -1
-        # Resume only if the frame still holds the last bar processed AND the bars before it are the same bars the run
-        # read. Otherwise (a different LTF frame under the same setup key) the run is rebuilt from this frame.
-        if pos >= 0 and run.matches(ltf, pos):
-            _LTF_RUNS.move_to_end(key)
-            run.advance(ltf, pos + 1)
-            run.keep(ltf, pos + 1)
-            return run
-    run = _LtfRun(after_time, htf_low, htf_inval_time, mtf_inval_time)
-    run.advance(ltf, 0)
-    run.keep(ltf, 0)
-    _LTF_RUNS[key] = run
-    _LTF_RUNS.move_to_end(key)
-    while len(_LTF_RUNS) > _LTF_SLOTS:
-        _LTF_RUNS.popitem(last=False)
+    pos = -1
+    if run is not None:
+        pos = _resume_pos(run, ltf)
+    else:
+        run = _load_run(key, ltf)          # after a restart: the persisted run, if it continues this frame
+        if run is not None:
+            pos = _resume_pos(run, ltf)
+    if pos >= 0:
+        _LTF_RUNS[key] = run
+        _LTF_RUNS.move_to_end(key)
+        run.advance(ltf, pos + 1)
+        run.keep(ltf, pos + 1)
+    else:
+        run = _LtfRun(after_time, htf_low, htf_inval_time, mtf_inval_time)
+        run.advance(ltf, 0)
+        run.keep(ltf, 0)
+        _LTF_RUNS[key] = run
+        _LTF_RUNS.move_to_end(key)
+        while len(_LTF_RUNS) > _LTF_SLOTS:
+            _LTF_RUNS.popitem(last=False)
+    _persist(key, run)
     return run
 
 

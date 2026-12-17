@@ -119,3 +119,28 @@ Open gaps found by the parity tests (recorded as expected failures, not changed)
 
 Both need an owner decision because they change trade timing rules. Until then, a skipped cycle or a restart can change
 the LTF events.
+
+## LTF gaps fixed (owner decision, 2026-12-16)
+
+Gap 2 (several bars per call): a sell-fail LTF candidate no longer stores a frame-length delay. `ltf_patterns(...,
+confirm_scan=False)` returns the candidate pending. The loop then reads the confirm bar by bar: the first close above
+the confirm level must be a green candle with a body over 50 % (then it may touch from the next bar), or it voids the
+candidate. The answer depends only on bars already processed.
+
+Gap 1 (restart): each kept run is saved to `state/ltf_run_<sha256 of key>.json` after every call (not in the replay, whose
+state folder is private and never restarted). After a restart the run is loaded only if the frame continues it: the
+last bar read must be in the frame, and every bar up to it must match by time and price. Otherwise, or if the file is
+unreadable or malformed, the run is rebuilt from the frame and a log line says why. The bar history kept is capped at
+1024 bars.
+
+Behaviour change, stated plainly: the old per-call rule could let a sell-fail LTF candidate touch two bars after it formed
+before its confirm (the delay was measured against the frame's end). The new rule waits for the confirm. On the replay
+used here the report is unchanged, so no trade moved; on other data a trade may now be skipped that the old rule took.
+
+Tests (`tests/test_ltf_loop_incremental.py`, now strict parity tests):
+- continuous run equals a from-scratch batch run on every bar (two symbols and htf levels),
+- restart (memory dropped, disk kept) equals the continuous run on every 300-bar sliding window,
+- a call every 5th bar equals a from-scratch run on the same frame,
+- a persisted run whose bars changed is discarded and rebuilt,
+- a corrupt persisted file is discarded and rebuilt,
+- the run is written under `state/`.

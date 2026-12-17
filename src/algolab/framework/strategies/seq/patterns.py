@@ -246,10 +246,14 @@ def fail_touch_from(df: pd.DataFrame, end: int, start: int, threshold: Optional[
     return len(df) + 1
 
 
-def ltf_patterns(df: pd.DataFrame, last: int) -> list:
+def ltf_patterns(df: pd.DataFrame, last: int, confirm_scan: bool = True) -> list:
     """Every LTF entry candidate that completes on bar `last`: OCL (3/4/5-candle), engulfing, sell-fail top and
     sell-fail bottom. Each carries touch_from, the first bar whose range may touch its key level. A sell-fail
-    pattern voided by its confirm rule is left out; one still pending gets a touch_from beyond the data."""
+    pattern voided by its confirm rule is left out; one still pending gets a touch_from beyond the data.
+
+    confirm_scan=False (2026-12-16, used by the LTF loop): the sell-fail patterns are returned with touch_from None and
+    confirm_pending True. The loop then checks the confirm candle bar by bar, so the answer depends only on bars up to
+    `last`, never on how many bars the frame holds."""
     out = []
     ocl = ocl_rrg(df, last, ltf=True)
     if ocl is not None:
@@ -259,6 +263,9 @@ def ltf_patterns(df: pd.DataFrame, last: int) -> list:
         out.append({**eng, "touch_from": last + 1})
     for fail in (ocl_fail_top(df, last), ocl_fail_bottom_level(df, last)):
         if fail is None:
+            continue
+        if not confirm_scan:
+            out.append({**fail, "key_level": fail["level"], "touch_from": None, "confirm_pending": True})
             continue
         touch_from = fail_touch_from(df, end=last, start=fail["start"], threshold=fail["confirm"])
         if touch_from is not None:

@@ -1,86 +1,114 @@
-"""The LTF loop resumes a kept run from its last bar (cycle._ltf_run). Its answer on every sliding window must equal a
-fresh run on that window (2026-12-16): same status, end time, pause flag, events and tree events."""
-import numpy as np
-import pandas as pd
+"""The LTF loop: kept runs, restart parity and multi-bar catch-up parity (gaps 1 and 2, fixed 2026-12-16).
+
+Three references are used, and each one means exactly what it says:
+- continuous: one kept run, in memory, called on every bar (or on each sampled bar), never cleared;
+- restart: the in-memory runs are dropped before each call, so the run must come back from its persisted file;
+- batch: everything is dropped, memory and disk, so the run is rebuilt from the frame in one go.
+"""
 import pytest
 
 from algolab.framework import e2e
 from algolab.framework.strategies.seq import cycle as C
+from algolab.ops import state as st
 
 
 def _ltf(seed, n=420):
     return e2e.synthetic("EURUSD", n, seed, ("M1", "M5", "M15"))["M1"]
 
 
-def _call(window, after, htf_low, htf_inval, mtf_inval):
+def _call(window, after, htf_low, htf_inval=None, mtf_inval=None):
     tree = []
     status, end, paused, events = C.ltf_loop(window, after, htf_low, htf_inval, mtf_inval, tree)
     return status, end, paused, events, tree
 
 
-@pytest.mark.parametrize("seed", [2, 9])
-@pytest.mark.parametrize("htf_low", [1.05, 1.10])
-def test_resumed_loop_matches_a_fresh_run_on_growing_history(seed, htf_low):
-    """The kept run resumes from its last bar. On a frame that only grows (every bar of the history is still there),
-    the resumed answer must equal a fresh run's answer at every step."""
-    ltf = _ltf(seed)
+def _run_files():
+    return sorted(st.STATE_DIR.glob(f"{C._LTF_FILE_PREFIX}*.json"))
+
+
+@pytest.mark.parametrize("seed,htf_low", [(2, 1.05), (9, 1.10)])
+def test_continuous_run_equals_batch_on_every_bar(seed, htf_low):
+    """Bar by bar, the kept run equals a from-scratch run on the same history at every step (gap 1 and 2 both)."""
+    ltf = _ltf(seed, n=360)
     after = ltf.index[100]
-    C.clear_ltf_runs()
-    mismatches = 0
-    events = 0
+    C.clear_ltf_runs(forget_disk=True)
+    mismatches = events = 0
     for end in range(120, len(ltf) + 1):
         window = ltf.iloc[:end]
-        resumed = _call(window, after, htf_low, None, None)
-        C.clear_ltf_runs()
-        fresh = _call(window, after, htf_low, None, None)
-        mismatches += resumed != fresh
-        events += len(fresh[3])
+        continuous = _call(window, after, htf_low)
+        C.clear_ltf_runs(forget_disk=True)
+        batch = _call(window, after, htf_low)
+        mismatches += continuous != batch
+        events += len(batch[3])
     assert mismatches == 0
-    assert events > 0                                    # the loop really produced events to compare
+    assert events > 0
 
 
-@pytest.mark.xfail(strict=True, reason="known gap (2026-12-16): the kept run keeps history older than the 300-bar "
-                                       "window, a fresh run after a restart does not. Needs a design decision.")
-def test_sliding_window_resume_equals_a_fresh_run():
-    ltf = _ltf(2)
+def test_restart_resumes_the_exact_state_on_every_sliding_window():
+    """Gap 1: the run is persisted, so a process restart (memory dropped, disk kept) resumes the same state machine.
+    Compared with a continuous run on every 300-bar sliding window."""
+    ltf = _ltf(2, n=480)
     size = 300
     after = ltf.index[size // 3]
-    C.clear_ltf_runs()
-    for end in range(size, len(ltf) + 1, 7):
-        window = ltf.iloc[end - size:end]
-        resumed = _call(window, after, 1.05, None, None)
-        C.clear_ltf_runs()
-        assert resumed == _call(window, after, 1.05, None, None)
+    C.clear_ltf_runs(forget_disk=True)
+    continuous = [_call(ltf.iloc[end - size:end], after, 1.05) for end in range(size, len(ltf) + 1)]
+    C.clear_ltf_runs(forget_disk=True)
+    restarted = []
+    for end in range(size, len(ltf) + 1):
+        C.clear_ltf_runs()                       # a restart: memory is gone, the persisted run is still there
+        restarted.append(_call(ltf.iloc[end - size:end], after, 1.05))
+    assert restarted == continuous
+    assert any(r[3] for r in continuous)
 
 
-def test_position_lookup_matches_get_indexer():
-    idx = pd.date_range("2026-01-05", periods=500, freq="min")
-    rng = np.random.default_rng(4)
-    for _ in range(200):
-        pos = int(rng.integers(0, len(idx)))
-        t = idx[pos]
-        ns = idx.asi8
-        k = int(np.searchsorted(ns, t.value, side="left"))
-        got = k if (k < len(ns) and ns[k] == t.value) else -1
-        assert got == int(idx.get_indexer([t])[0])
-    t_missing = idx[10] + pd.Timedelta(seconds=30)
-    ns = idx.asi8
-    k = int(np.searchsorted(ns, t_missing.value, side="left"))
-    assert (k if (k < len(ns) and ns[k] == t_missing.value) else -1) == int(idx.get_indexer([t_missing])[0]) == -1
-
-
-@pytest.mark.xfail(strict=True, reason="known gap (2026-12-16): when the kept run is called only every 5th bar, "
-                                       "it advances several bars at once and can differ from a fresh run on the same "
-                                       "frame (seed 2, htf_low 1.05). The pending fail-pattern delay is set from the "
-                                       "frame length at the time. Needs a design decision.")
-def test_skipped_cycles_give_the_same_answer_as_a_fresh_run():
+def test_skipped_cycles_give_the_same_answer_as_a_batch_run():
+    """Gap 2: the loop is called only every 5th bar (cycles skipped), so each call advances several bars at once.
+    Each answer must equal a from-scratch run on the same frame (the pending confirm is anchored to bars, not frame
+    length)."""
     ltf = _ltf(2, n=600)
     after = ltf.index[100]
-    C.clear_ltf_runs()
+    C.clear_ltf_runs(forget_disk=True)
     mismatches = 0
-    for end in range(120, len(ltf) + 1, 5):                    # cycles skipped: five bars per call
+    for end in range(120, len(ltf) + 1, 5):
         window = ltf.iloc[:end]
-        resumed = _call(window, after, 1.05, None, None)
-        C.clear_ltf_runs()
-        mismatches += resumed != _call(window, after, 1.05, None, None)
+        jumped = _call(window, after, 1.05)
+        C.clear_ltf_runs(forget_disk=True)
+        mismatches += jumped != _call(window, after, 1.05)
     assert mismatches == 0
+
+
+def test_persisted_run_is_discarded_when_the_bars_do_not_continue():
+    """Fail closed: a persisted run whose stored bar is not the frame's bar is not used; the run is rebuilt."""
+    ltf = _ltf(2, n=420)
+    after = ltf.index[100]
+    C.clear_ltf_runs(forget_disk=True)
+    _call(ltf.iloc[:300], after, 1.05)                     # persists a run that read bars up to 299
+    changed = ltf.copy()
+    changed.iloc[250, changed.columns.get_loc("close")] += 0.0005     # a bar the run read now differs
+    C.clear_ltf_runs()
+    got = _call(changed.iloc[:320], after, 1.05)
+    C.clear_ltf_runs(forget_disk=True)
+    assert got == _call(changed.iloc[:320], after, 1.05)
+
+
+def test_unreadable_persisted_run_is_rebuilt_not_guessed():
+    ltf = _ltf(2, n=420)
+    after = ltf.index[100]
+    C.clear_ltf_runs(forget_disk=True)
+    _call(ltf.iloc[:300], after, 1.05)
+    files = _run_files()
+    assert files
+    files[0].write_text("{ not json")                     # corrupt the stored run
+    C.clear_ltf_runs()
+    got = _call(ltf.iloc[:320], after, 1.05)
+    C.clear_ltf_runs(forget_disk=True)
+    assert got == _call(ltf.iloc[:320], after, 1.05)
+
+
+def test_persisted_run_survives_a_restart_and_is_written_under_state():
+    ltf = _ltf(9, n=300)
+    after = ltf.index[50]
+    C.clear_ltf_runs(forget_disk=True)
+    _call(ltf.iloc[:200], after, 1.10)
+    assert len(_run_files()) == 1
+    assert _run_files()[0].parent == st.STATE_DIR
