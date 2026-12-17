@@ -61,15 +61,17 @@ def test_journal_cache_follows_an_external_write(tmp_path, monkeypatch):
     assert [r["kind"] for r in journal.read()] == ["open", "close"]
 
 
-def test_code_fingerprint_memo_detects_an_edit(tmp_path, monkeypatch):
+def test_code_fingerprint_detects_a_same_size_edit_with_the_same_mtime(tmp_path, monkeypatch):
+    import os
     base = tmp_path / "src" / "algolab"
     for sub in validate.CODE_DIRS:
         (base / sub).mkdir(parents=True)
         (base / sub / "mod.py").write_text("x = 1\n")
     monkeypatch.setattr(validate, "ROOT", tmp_path)
-    validate._CODE_FP_MEMO.clear()
     first = validate.code_fingerprint()
-    assert validate.code_fingerprint() == first        # unchanged files: same digest, from the memo
+    assert validate.code_fingerprint() == first        # unchanged files: same digest
     target = base / validate.CODE_DIRS[0] / "mod.py"
-    target.write_text("x = 2\n")                       # an edit changes the size, so the memo is not used
+    st = target.stat()
+    target.write_text("x = 2\n")                       # same size ...
+    os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns))   # ... and same mtime, as a coarse timestamp tick gives
     assert validate.code_fingerprint() != first

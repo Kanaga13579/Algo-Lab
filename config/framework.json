@@ -54,9 +54,9 @@
       "type": "seq_ocl",
       "enabled": false,
       "params": {
-        "htf": "M5",
-        "mtf": "M15",
-        "ltf": "M1",
+        "htf": "H4",
+        "mtf": "H1",
+        "ltf": "M15",
         "atr_period": 14,
         "sizing_stop_buffer_pct": 0.05,
         "catch_up_bars": 3,

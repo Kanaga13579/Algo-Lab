@@ -33,7 +33,14 @@ def test_r_multiple_is_pnl_over_risk_and_none_when_not_positive():
 
 
 def test_every_replay_trade_has_r_consistent_with_its_risk():
-    rep = e2e.run_e2e(["EURUSD"], bars=600, seed=7, strategy_types=("seq_ocl",), prop_enabled=False)
+    # Pin seq_ocl to its original M5/M15/M1 timeframes so this fixture does not follow later edits to framework.json.
+    import json
+    fw = json.loads((e2e.ROOT / "config" / "framework.json").read_text())
+    for entry in fw["strategies"]:
+        if entry["type"] == "seq_ocl":
+            entry["params"].update({"htf": "M5", "mtf": "M15", "ltf": "M1"})
+    rep = e2e.run_e2e(["EURUSD"], bars=600, seed=7, strategy_types=("seq_ocl",), prop_enabled=False,
+                      framework_cfg=fw)
     trades = rep["trade_log"]
     assert trades, "fixture produced no trades; widen bars or seed"
     for t in trades:
