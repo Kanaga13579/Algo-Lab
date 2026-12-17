@@ -144,3 +144,20 @@ Tests (`tests/test_ltf_loop_incremental.py`, now strict parity tests):
 - a persisted run whose bars changed is discarded and rebuilt,
 - a corrupt persisted file is discarded and rebuilt,
 - the run is written under `state/`.
+
+## Optimizer review (2026-12-16)
+
+Bugs fixed (`optimize/autotune.py`):
+1. `run_trades` defaulted to no start, so trades that open in a window's warm-up bars were kept in the search path and
+   used to score and to fit the ML model. It now drops them, using the window's own start by default. Test:
+   `tests/test_autotune_window_bugs.py`. Note: the live config's search window starts at the first bar, so no warm-up
+   bars exist there and the live config was not affected. The bug matters for any window that starts mid-history.
+2. `run_autotune` and `run_sealed_test` loaded the history before refusing unpinned window dates. The refusal now comes
+   first, after the config checks and before any data is read. Test: the same file.
+
+Not done, and why:
+- No parameters were tuned. `data/` has no CSV files, `window_dates` is unset, `strategy_type` is unset, and the search
+  space holds only `ml_threshold`. Tuning on synthetic data would produce numbers with no meaning, and the rules say
+  no strategy or optimisation is adopted without out-of-sample evidence.
+- Owner decisions needed before any tuning: which strategy parameters to search, the calendar window dates, and real
+  history for the symbols.

@@ -123,7 +123,11 @@ def to_trades(trade_log: list[dict], clock_seconds: int) -> pd.DataFrame:
 def run_trades(params: dict, fw: dict, strategy_type: str, data: WindowData,
                start: pd.Timestamp | None = None):
     """Replay the target strategy with `params` on `data`. Returns (trades, features by symbol), or None when
-    the replay is not trustworthy (its invariants failed). Trades that open before `start` are dropped."""
+    the replay is not trustworthy (its invariants failed). Trades that open before the window's own start are
+    dropped, so warm-up bars never score or train (bug fix 2026-12-16: the search path passed no start and kept
+    them). `start` may be given to drop more; it defaults to data.start."""
+    if start is None:
+        start = data.start
     res = run_e2e(list(data.per), bars=0, seed=0, data_dir=None, prop_enabled=False,
                   framework_cfg=fw, strategy_types=(strategy_type,),
                   strategy_params={strategy_type: params}, prebuilt=data)
@@ -354,6 +358,7 @@ def run_sealed_test(force: bool = False) -> dict:
     prev = read_json("sealed_result.json", None)
     if prev and prev.get("fingerprint") == fingerprint and not force:
         return {**prev, "already_run": True}
+    _check_pinned(cfg)                       # refuse before any history is read (bug fix 2026-12-16)
 
     tfs = required_timeframes([entry], fw.get("timeframe", "M5"))
     W = windows(cfg)
@@ -361,7 +366,6 @@ def run_sealed_test(force: bool = False) -> dict:
                          cfg["synthetic_bars"], cfg["seed"])
     sealed = window_data(SYMBOLS(), tfs, W["sealed"], WARMUP, DATA_DIR, cfg["allow_synthetic"],
                          cfg["synthetic_bars"], cfg["seed"])
-    _check_pinned(cfg)
     m, _ = _evaluate(entry.get("params", {}), float(entry.get("ml_threshold", 0.0)),
                      search, sealed, sealed.start, fw, t, cfg)
     ok, reasons = (False, ["ML model could not be fitted"]) if m is None else _gate(m, cfg)
@@ -383,13 +387,13 @@ def run_autotune(approve: bool = False) -> dict:
     fw = _load_fw()
     t = _target(cfg)
     entry = _entry(fw, t)
+    _check_pinned(cfg)                       # refuse before any history is read (bug fix 2026-12-16)
     tfs = required_timeframes([entry], fw.get("timeframe", "M5"))
     W = windows(cfg)
     search = window_data(SYMBOLS(), tfs, W["search"], WARMUP, DATA_DIR, cfg["allow_synthetic"],
                          cfg["synthetic_bars"], cfg["seed"])
     hold = window_data(SYMBOLS(), tfs, W["holdout"], WARMUP, DATA_DIR, cfg["allow_synthetic"],
                        cfg["synthetic_bars"], cfg["seed"])
-    _check_pinned(cfg)
 
     study = optuna.create_study(direction="maximize",
                                 sampler=optuna.samplers.TPESampler(seed=cfg["seed"]))

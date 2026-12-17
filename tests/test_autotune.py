@@ -182,7 +182,9 @@ def test_tuner_refuses_synthetic_data_unless_the_test_flag_is_set(dummy, tmp_pat
     fw = tmp_path / "framework.json"
     fw.write_text(json.dumps(fw_cfg()))
     monkeypatch.setattr(AT, "FW_CONFIG", fw)
-    monkeypatch.setattr(AT, "_cfg", lambda: {**TEST_CFG, "allow_synthetic": False})
+    # pinned dates are set so that the refusal under test is the missing-history one (the pinned check runs first)
+    monkeypatch.setattr(AT, "_cfg", lambda: {**TEST_CFG, "allow_synthetic": False, "window_dates": {
+        "search_end": "2026-02-01", "holdout_end": "2026-03-01"}})
     monkeypatch.setattr(AT, "DATA_DIR", tmp_path / "no_data")
     monkeypatch.setattr(AT, "SYMBOLS", lambda: ["EURUSD"])
     with pytest.raises(ValueError, match="real history"):
