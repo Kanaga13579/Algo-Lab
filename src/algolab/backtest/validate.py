@@ -83,7 +83,6 @@ def _fingerprint_payload(item: bool) -> dict:
     return payload
 
 
-_CODE_FP_MEMO: dict = {}
 CODE_DIRS = ("framework", "backtest")     # the packages whose code decides what trades and how it is validated
 
 
@@ -91,24 +90,17 @@ def code_fingerprint() -> str:
     """Hash of every .py file under the trading and validation packages (path and bytes, sorted).
     A code change makes the validation report stale, the same as a config change. Without this, a change to the
     strategy code after validation (for example a new entry filter) would leave the old report valid.
-    Read on every gate call; the packages are small, so this costs milliseconds."""
+    The contents are hashed on every call. A size/mtime shortcut was tried and removed: a same-size edit made
+    within one filesystem timestamp tick kept the same mtime, so the old digest was returned (a stale gate)."""
     base = ROOT / "src" / "algolab"
     files = [f for sub in CODE_DIRS for f in sorted((base / sub).rglob("*.py"))]
-    # Audit 2026-12-16: the digest is reused while every file keeps its size and mtime (one stat per file instead
-    # of reading and hashing all of them on every cycle). Any edit changes size or mtime, so a change is never missed.
-    stamp = tuple((f.relative_to(ROOT).as_posix(), st.st_size, st.st_mtime_ns)
-                  for f in files for st in (f.stat(),))
-    if _CODE_FP_MEMO.get("stamp") == stamp:
-        return _CODE_FP_MEMO["digest"]
     h = hashlib.sha256()
     for f in files:
         h.update(f.relative_to(ROOT).as_posix().encode())
         h.update(b"\0")
         h.update(f.read_bytes())
         h.update(b"\0")
-    digest = h.hexdigest()
-    _CODE_FP_MEMO.update(stamp=stamp, digest=digest)
-    return digest
+    return h.hexdigest()
 
 
 def _hash(payload: dict) -> str:
