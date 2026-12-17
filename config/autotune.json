@@ -1,6 +1,6 @@
 {
   "seed": 42,
-  "n_trials": 120,
+  "n_trials": 16,
   "train_frac": 0.7,
   "inner_fit_frac": 0.6,
   "min_eval_trades": 30,
@@ -10,22 +10,20 @@
   "sealed_frac": 0.1,
   "max_holdout_uses": 3,
   "auto_apply": false,
-  "strategy_type": null,
+  "strategy_type": "seq_ocl",
   "allow_synthetic": false,
   "synthetic_bars": 6000,
   "search_space": {
-    "ml_threshold": {
-      "type": "categorical",
-      "choices": [
-        0.0,
-        0.52,
-        0.55,
-        0.6,
-        0.65
-      ]
-    }
+    "hm_gate": {"type": "categorical", "choices": [true, false]},
+    "htf_sweep_gate": {"type": "categorical", "choices": [true, false]},
+    "sl_atr_mult": {"type": "categorical", "choices": [0.5, 1.0]},
+    "sizing_stop_buffer_pct": {"type": "categorical", "choices": [0.05, 0.2279]},
+    "breakeven_rr": {"type": "categorical", "choices": [1.243]}
   },
-  "window_dates": null,
+  "window_dates": {
+    "search_end": "2026-08-26 22:37:30",
+    "holdout_end": "2026-11-07 19:22:30"
+  },
   "discovery_lean": {
     "_note": "Lean discovery genome (docs/DISCOVERY_MATRIX_PLAN.md section 3). Limits NEW candidate generation, mutation and breeding only. Legacy genomes already in framework.json still validate and replay. Exits stay fixed ATR SL/TP with the constant hold (discovery_factory EXIT_SPACE).",
     "breeding_enabled": false,

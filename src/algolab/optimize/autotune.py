@@ -120,12 +120,20 @@ def to_trades(trade_log: list[dict], clock_seconds: int) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["symbol", "entry_time", "signal_time", "pnl", "reason"])
 
 
+PROTECT_KEYS = ("breakeven_rr",)   # framework.json "protect" keys the search may set
+
+
 def run_trades(params: dict, fw: dict, strategy_type: str, data: WindowData,
                start: pd.Timestamp | None = None):
     """Replay the target strategy with `params` on `data`. Returns (trades, features by symbol), or None when
     the replay is not trustworthy (its invariants failed). Trades that open before the window's own start are
     dropped, so warm-up bars never score or train (bug fix 2026-12-16: the search path passed no start and kept
-    them). `start` may be given to drop more; it defaults to data.start."""
+    them). `start` may be given to drop more; it defaults to data.start. Keys in PROTECT_KEYS are routed to the
+    framework "protect" block instead of the strategy params."""
+    params = dict(params)
+    protect_over = {k: params.pop(k) for k in PROTECT_KEYS if k in params}
+    if protect_over:
+        fw = {**fw, "protect": {**fw["protect"], **protect_over}}
     if start is None:
         start = data.start
     res = run_e2e(list(data.per), bars=0, seed=0, data_dir=None, prop_enabled=False,
