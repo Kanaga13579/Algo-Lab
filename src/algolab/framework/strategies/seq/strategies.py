@@ -21,7 +21,7 @@ from algolab.framework.strategies.ladder.book import LotSpec
 from algolab.framework.strategies.seq import funnel as F
 from algolab.framework.strategies.seq import sequence as Q
 from algolab.framework.order_guard import stale_stop
-from algolab.framework.strategies.seq.cycle import mtf_cons_touch_time, mtf_touch
+from algolab.framework.strategies.seq.cycle import census_mtf, mtf_cons_touch_time, mtf_touch
 from algolab.framework.strategies.seq.ladder_feed import newest_orders
 
 
@@ -147,6 +147,7 @@ class SeqStrategy(MultiTimeframeStrategy):
     def _ladder_signals(self, htf: pd.DataFrame, mtf: pd.DataFrame, ltf: pd.DataFrame) -> list:
         """One BUY per order the ladder places on the newest closed LTF bar. Empty list = nothing (fail closed).
         The broker stop is the HTF L (plan 6.5); the lots come from the ladder book."""
+        census_mtf(self.kind, mtf)            # report counts only: runs before every gate (no decision changes)
         lc = self.ladder
         # Every order built here is a BUY (the orders list below hard-codes side BUY). There is no SELL path, so no
         # SELL order can come out of this function for any kind.

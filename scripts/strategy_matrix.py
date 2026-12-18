@@ -49,7 +49,8 @@ def _summary(report: dict) -> dict:
     }
 
 
-def run_one(sym: str, st_type: str, cfg: dict, out: Path, prop: bool, balance: float) -> dict:
+def run_one(sym: str, st_type: str, cfg: dict, out: Path, prop: bool, balance: float,
+            overrides: dict | None = None) -> dict:
     from algolab.framework import e2e
 
     entry = next(e for e in cfg["strategies"] if e["type"] == st_type)
@@ -61,6 +62,8 @@ def run_one(sym: str, st_type: str, cfg: dict, out: Path, prop: bool, balance: f
     for e in fcfg["strategies"]:
         e["enabled"] = e["type"] == st_type
         e.pop("symbol", None)                  # the matrix tests every symbol; the config's GBPUSD key is lifted here
+        if e["type"] == st_type and overrides:
+            e["params"].update(overrides)      # a variant, e.g. {"hm_gate": False} (2026-12-18 edge test)
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
         rep = e2e.run_e2e([sym], data_dir=ROOT / "data", prop_enabled=prop, balance=balance,
@@ -72,6 +75,7 @@ def run_one(sym: str, st_type: str, cfg: dict, out: Path, prop: bool, balance: f
            "prop": prop, "seconds": round(time.time() - t0, 1), "bars": rep.get("bars"),
            "passed_checks": rep.get("passed")}
     res.update(_summary(rep))
+    res["funnel"] = rep.get("funnel")          # the gate and event counts for this cell (2026-12-18)
     return res
 
 
@@ -83,7 +87,13 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=str(ROOT / "reports" / "matrix"))
     ap.add_argument("--prop", action="store_true", help="apply the prop rules (default: personal account)")
     ap.add_argument("--balance", type=float, default=10000.0)
+    ap.add_argument("--set", default="", help="strategy params for this run, e.g. hm_gate=false,catch_up_bars=300")
     args = ap.parse_args(argv)
+    overrides = {}
+    for item in [x for x in args.set.split(",") if x]:
+        k, v = item.split("=")
+        overrides[k.strip()] = (v.strip().lower() == "true") if v.strip().lower() in ("true", "false") else (
+            float(v) if "." in v or "e" in v.lower() else int(v))
     logging.disable(logging.WARNING)
     sys.path.insert(0, str(ROOT / "src"))
     cfg = json.loads((ROOT / "config" / "framework.json").read_text())
@@ -91,7 +101,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     for st_type in [t for t in args.types.split(",") if t]:
         for sym in [s for s in args.symbols.split(",") if s]:
-            res = run_one(sym, st_type, cfg, out, args.prop, args.balance)
+            res = run_one(sym, st_type, cfg, out, args.prop, args.balance, overrides)
             (out / f"{st_type}__{sym}.json").write_text(json.dumps(res, indent=1, default=str))
             line = (f"{st_type:<26}{sym:<8}{res['status']:<12}"
                     + (f"trades={res.get('trades')} net={res.get('net')} pf={res.get('profit_factor')} "

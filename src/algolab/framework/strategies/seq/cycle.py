@@ -714,6 +714,23 @@ def _cut(events: list, inval) -> list:
     return [e for e in events if inval is None or e[-1] < inval]
 
 
+def census_mtf(kind: str, mtf: pd.DataFrame) -> None:
+    """Counts the MTF patterns for the report, whatever the strategy's gates decide (owner, 2026-12-18). One event per
+    pattern, keyed by its formation time. For the sell-fail bottom the event starts at the touch of its key level: a
+    bottom pattern that never touches is not an event. For the other kinds, the aggressive touch is a status of the
+    same pattern. Only does work when the funnel is collecting."""
+    if not F.active():
+        return
+    if kind in Q.CONSERVATIVE_ONLY_KINDS:
+        for touch_time, _inval, _pl, end, _lvl in mtf_touches(kind, mtf):
+            F.unique_hit("mtf_pattern_formed", mtf.index[end])
+        return
+    for end_f, _lvl in Q.all_setups(mtf, kind):
+        F.unique_hit("mtf_pattern_formed", mtf.index[end_f])
+    for touch_time, _inval, _pl, end, _lvl in mtf_touches(kind, mtf):
+        F.unique_hit("mtf_aggressive_touch", mtf.index[end])
+
+
 def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, sweep_on: bool = True) -> Optional[CycleEvents]:
     """Every live MTF setup, its live HTF OCLs and their LTF OCLs, as cycles and timed tree events (audit 2026-12-12).
     An MTF setup is live from its touch until its invalidation. An HTF OCL is live from its key touch until its own
@@ -779,7 +796,12 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, s
             if status != "htf_invalidated" or inval is None:
                 break
             start, floor = inval, low
-        setup_tree.extend(_cut(seg, mtf_inval))
+        cut = _cut(seg, mtf_inval)
+        setup_tree.extend(cut)
+        # HTF events count only when they are inside their MTF setup's life (the events that reach the budget).
+        for e in cut:
+            if e[0] == "htf_ocl":
+                F.unique_hit("htf_ocl_formed", f"{str(e[2]).split('|')[1]}|{e[3]}")
     if not per_cycle:
         return None
     per_cycle.sort(key=lambda x: (x[0].htf_key_time, x[0].mtf_id))
