@@ -385,7 +385,7 @@ def make_group_factory(cfg: dict, personal: PersonalRules | None, groups: dict):
         return PositionGroup(group_id=gid, symbol=sym, htf_low=float(rec["htf_low"]),
                              protection=Protection.from_dict(cfg.get("protect", {})),
                              target_rr=target, pip=ForexSymbol(sym).pip, ltf=rec["ltf"],
-                             atr_period=int(rec["atr_period"]), exit_mode=mode)
+                             atr_period=int(rec["atr_period"]), exit_mode=mode, htf=rec.get("htf"))
     return factory
 
 

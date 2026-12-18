@@ -228,14 +228,16 @@ class Bot:
         return await self._after_fill(rec, res)
 
     async def manage_group(self, group_id: str, *, high: float, low: float, close: float,
-                           atr: float | None) -> str | None:
+                           atr: float | None, stop_close: float | None = None,
+                           stop_bar: str | None = None) -> str | None:
         """Exit check for one group on the latest bar. Closes every child at the broker when the group
         decides to exit. If a broker close fails, the group is reopened: the children are still live, so the
         group stays open and is checked again next time (fail closed). Returns the exit reason or None."""
         g = self.groups.get(group_id)
         if g is None or g.closed or g.open_lots <= 0:
             return None
-        reason = g.intrabar_exit(high=high, low=low) or g.on_closed_bar(high=high, close=close, atr=atr)
+        reason = g.intrabar_exit(high=high, low=low) or g.on_closed_bar(
+            high=high, close=close, atr=atr, stop_close=stop_close, stop_bar=stop_bar)
         if reason is None:
             return None
         side = 1

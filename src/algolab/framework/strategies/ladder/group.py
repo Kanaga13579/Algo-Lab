@@ -74,6 +74,10 @@ class PositionGroup:
     trail: Optional[float] = None
     closed: bool = False
     exit_mode: str = EXIT_LEGACY
+    # Stop rule (owner, 2026-12-17): the HTF low is invalidated only when an HTF candle CLOSES below it. A closed LTF
+    # bar, or a wick, does not stop the group. htf=None is a group saved before this rule: it keeps the old LTF close.
+    htf: Optional[str] = None
+    last_stop_bar: Optional[str] = None      # the HTF bar (ISO time) last checked against the stop
 
     def __post_init__(self) -> None:
         if self.exit_mode not in EXIT_MODES:
@@ -192,10 +196,18 @@ class PositionGroup:
             return self._close_all("TP")
         return None
 
-    def on_closed_bar(self, *, high: float, close: float, atr: Optional[float]) -> Optional[str]:
+    def on_closed_bar(self, *, high: float, close: float, atr: Optional[float],
+                      stop_close: Optional[float] = None, stop_bar: Optional[str] = None) -> Optional[str]:
+        """stop_close / stop_bar: the close and time of the newest CLOSED HTF bar, or None when no new HTF bar has
+        closed since the last call. For a group with an HTF timeframe, the stop is checked only against those."""
         if self.open_lots <= 0 or self.closed:
             return None
-        if close < self.stop:
+        if self.htf is not None:
+            if stop_bar is not None and stop_bar != self.last_stop_bar:
+                self.last_stop_bar = stop_bar
+                if stop_close is not None and stop_close < self.stop:
+                    return self._close_all("SL")
+        elif close < self.stop:                       # legacy group: unchanged
             return self._close_all("SL")
         if self.exit_mode == EXIT_FIXED_RR:
             return None                       # fixed target only: no breakeven, no trail
@@ -226,7 +238,7 @@ class PositionGroup:
                 "pending_lots": self.pending_lots, "cancelled_lots": self.cancelled_lots,
                 "closed_lots": self.closed_lots, "stop": self.stop, "be_armed": self.be_armed,
                 "best_close": self.best_close, "trail": self.trail, "closed": self.closed,
-                "exit_mode": self.exit_mode}
+                "exit_mode": self.exit_mode, "htf": self.htf, "last_stop_bar": self.last_stop_bar}
 
     @classmethod
     def from_dict(cls, d: dict) -> "PositionGroup":
@@ -245,5 +257,7 @@ class PositionGroup:
         g.trail = d.get("trail")
         g.closed = bool(d.get("closed", False))
         g.exit_mode = str(d.get("exit_mode", EXIT_LEGACY))
+        g.htf = d.get("htf")
+        g.last_stop_bar = d.get("last_stop_bar")
         return g
 

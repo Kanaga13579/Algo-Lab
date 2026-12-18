@@ -183,7 +183,7 @@ class SeqStrategy(MultiTimeframeStrategy):
                  "sl": (o.price - o.stop) if o.stop else None, "tp": 0.0,
                  "htf_low": o.htf_low, "sizing_stop": o.stop, "atr": atr_by_time.get(ltf.index[-1]),
                  "trigger_time": str(ltf.index[-1]), "pattern": self.kind, "ocl_id": o.ocl_id, "ladder": True,
-                 "atr_period": self.atr_period, "tier": o.tier,
+                 "atr_period": self.atr_period, "tier": o.tier, "htf": self.htf,
                  "order_key": f"{o.ocl_id}|{o.price:.6f}", "attr": o.attr,
                  "group_id": f"{self.name}|{self.symbol.name}|{touch_time}|{o.tier}", "ltf": self.ltf}
                 for o in orders]

@@ -91,6 +91,20 @@ def _exit_event(strategy: str, symbol: str, ticket: int, reason: str, price: flo
     return ev
 
 
+async def _new_htf_close(ad, g, cache: CandleCache):
+    """The newest CLOSED HTF bar of the group as (close, bar time as ISO text), or (None, None) when the group has no
+    HTF timeframe (legacy) or the bar is the one already checked. The HTF candle must close below the HTF low for the
+    stop to hit; this is that close (owner rule, 2026-12-17)."""
+    if g.htf is None:
+        return None, None
+    df = await cache.get(ad, ForexSymbol(g.symbol), TimeFrame(g.htf), 3)
+    closed = df.iloc[:-1]                                # the last row is still forming
+    if closed.empty:
+        return None, None
+    bar = str(closed.index[-1])
+    return float(closed["close"].iloc[-1]), bar
+
+
 async def _manage_one_group(ad, groups: dict, gid: str, g, tracked: dict, live: set, magic: int,
                             deviation: int, dry_run: bool, cache: CandleCache) -> list[dict]:
     events: list[dict] = []
@@ -119,11 +133,13 @@ async def _manage_one_group(ad, groups: dict, gid: str, g, tracked: dict, live: 
         alerts.send(f"{g.symbol} group {gid}: ATR unavailable, trail not advanced this cycle "
                     f"(soft stop and disaster stop still active)", "WARNING",
                     key=f"group-atr-{gid}", cooldown_min=30)
+    stop_close, stop_bar = await _new_htf_close(ad, g, cache)
     if dry_run:
         # DRY_RUN (audit H1): evaluate the exit on a copy. Nothing is closed and the group is unchanged.
         probe = copy.deepcopy(g)
         why = probe.intrabar_exit(high=float(last["high"]), low=float(last["low"])) or \
-            probe.on_closed_bar(high=float(last["high"]), close=float(last["close"]), atr=atr)
+            probe.on_closed_bar(high=float(last["high"]), close=float(last["close"]), atr=atr,
+                                stop_close=stop_close, stop_bar=stop_bar)
         if why:
             log.warning("DRY RUN: group %s would exit (%s); nothing sent", gid, why)
             alerts.send(f"DRY RUN: {g.symbol} group would exit ({why}); nothing sent", "WARNING",
@@ -132,7 +148,8 @@ async def _manage_one_group(ad, groups: dict, gid: str, g, tracked: dict, live: 
     before = {c.ticket: c.price for c in g.children}
     bot = Bot(adapter=ad, magic=magic, deviation=deviation, groups={gid: g}, dry_run=dry_run)
     reason = await bot.manage_group(gid, high=float(last["high"]), low=float(last["low"]),
-                                    close=float(last["close"]), atr=atr)
+                                    close=float(last["close"]), atr=atr,
+                                    stop_close=stop_close, stop_bar=stop_bar)
     for ticket in set(before) - {c.ticket for c in g.children}:
         tracked.pop(str(ticket), None)
         fill = bot.fills.get(ticket)
