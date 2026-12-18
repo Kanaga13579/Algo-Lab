@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 from algolab.framework.strategies import MultiTimeframeStrategy, Strategy
 from algolab.framework.strategies.ladder.group import PositionGroup
+from algolab.framework.order_guard import stale_stop
 from algolab.framework.symbol import CandleCache
 from algolab.framework.strategies.seq import funnel as F   # gate scopes per strategy (plan rev 2, Phase 5)
 import re as _re
@@ -120,6 +121,17 @@ class Bot:
         missing = [k for k in REQUIRED_ORDER_KEYS if k not in rec]
         if missing:
             return {**rec, "executed": False, "why": f"order skipped, missing {missing}"}
+        # Fail closed (2026-12-18): a stop on the wrong side of the entry, or of the quote the order fills at, is refused
+        # before the broker or the replay adapter sees it.
+        side = rec.get("side")
+        if "entry" in rec and stale_stop(side, rec["entry"], rec["sl"]):
+            return {**rec, "executed": False, "why": "stale stop: refused before the broker"}
+        quote_side = "ask" if side == "BUY" else "bid"
+        tick_fn = getattr(self.adapter, "tick", None)
+        if callable(tick_fn) and rec.get("symbol") is not None:
+            q = await _maybe_await(tick_fn(rec["symbol"]))
+            if stale_stop(side, q.get(quote_side) if isinstance(q, dict) else None, rec["sl"]):
+                return {**rec, "executed": False, "why": "stale stop vs the quote: refused before the broker"}
         if self.dry_run:
             return {**rec, "executed": False, "why": "dry run"}
         open_now = await self._open_now()

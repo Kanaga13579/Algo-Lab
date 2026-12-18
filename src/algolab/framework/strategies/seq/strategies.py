@@ -20,6 +20,7 @@ from algolab.framework.strategies.multi import MultiTimeframeStrategy, closed
 from algolab.framework.strategies.ladder.book import LotSpec
 from algolab.framework.strategies.seq import funnel as F
 from algolab.framework.strategies.seq import sequence as Q
+from algolab.framework.order_guard import stale_stop
 from algolab.framework.strategies.seq.cycle import mtf_cons_touch_time, mtf_touch
 from algolab.framework.strategies.seq.ladder_feed import newest_orders
 
@@ -176,6 +177,15 @@ class SeqStrategy(MultiTimeframeStrategy):
                                htf_atr_by_time=htf_atr,
                                target_rr=lc.target_rr, trail_enabled=lc.trail_enabled,
                                catch_up_bars=self.catch_up_bars, catch_up_max_atr=self.catch_up_max_atr)
+        # Fail closed (2026-12-18): an order whose stop is not below its entry is never built.
+        kept = []
+        for o in orders:
+            sl_level = (o.price - o.stop) if o.stop else None
+            if stale_stop("BUY", o.price, sl_level):
+                F.block("stale_stop")
+                continue
+            kept.append(o)
+        orders = kept
         F.hit("orders_emitted", len(orders))
         for o in orders:
             F.unique_hit("orders_emitted", f"{o.ocl_id}|{o.price}")
