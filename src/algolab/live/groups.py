@@ -91,7 +91,7 @@ def _exit_event(strategy: str, symbol: str, ticket: int, reason: str, price: flo
     return ev
 
 
-async def _new_htf_close(ad, g, cache: CandleCache):
+async def _new_htf_close(ad, g, cache: CandleCache, dry_run: bool = False):
     """The newest CLOSED HTF bar of the group as (close, bar time as ISO text), or (None, None) when the group has no
     HTF timeframe (legacy) or the bar is the one already checked. The HTF candle must close below the HTF low for the
     stop to hit; this is that close (owner rule, 2026-12-17)."""
@@ -102,6 +102,8 @@ async def _new_htf_close(ad, g, cache: CandleCache):
     if closed.empty:
         return None, None
     bar = str(closed.index[-1])
+    # No seeding on the first look (fail closed): if the newest closed HTF bar already closed below the HTF low, the
+    # setup was invalid when the group opened, so the stop applies at once.
     return float(closed["close"].iloc[-1]), bar
 
 
@@ -133,7 +135,7 @@ async def _manage_one_group(ad, groups: dict, gid: str, g, tracked: dict, live: 
         alerts.send(f"{g.symbol} group {gid}: ATR unavailable, trail not advanced this cycle "
                     f"(soft stop and disaster stop still active)", "WARNING",
                     key=f"group-atr-{gid}", cooldown_min=30)
-    stop_close, stop_bar = await _new_htf_close(ad, g, cache)
+    stop_close, stop_bar = await _new_htf_close(ad, g, cache, dry_run)
     if dry_run:
         # DRY_RUN (audit H1): evaluate the exit on a copy. Nothing is closed and the group is unchanged.
         probe = copy.deepcopy(g)

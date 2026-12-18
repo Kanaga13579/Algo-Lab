@@ -161,3 +161,14 @@ Not done, and why:
   no strategy or optimisation is adopted without out-of-sample evidence.
 - Owner decisions needed before any tuning: which strategy parameters to search, the calendar window dates, and real
   history for the symbols.
+
+## Stop rule: HTF close only (owner, 2026-12-17)
+
+- The position stop is the HTF low. It is invalidated only when a closed HTF candle closes below it. An M1 (LTF)
+  close, or a wick, no longer exits a group. The check runs once per HTF bar (last_stop_bar).
+- The LTF low never stops a position. It only cancels the LTF pattern (the loop's own invalidation).
+- Groups saved before the rule (no htf field) keep the old M1 close rule.
+- Not changed, to be decided by the owner: the broker disaster stop (HTF low minus 0.5 ATR minus 1.0 ATR, filled on a
+  tick through it) still exits intrabar. The conservative trail still uses M1 closes.
+- Replay, seq_engulfing, real data: same trade counts; net EURUSD 3.26 to 3.56, GBPUSD 65.12 to 65.07, USDJPY 5.56 to
+  5.56, AUDUSD 5.14 to 5.86.
