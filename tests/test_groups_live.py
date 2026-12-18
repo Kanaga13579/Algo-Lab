@@ -146,3 +146,50 @@ def test_a_broker_close_without_a_known_exit_price_says_it_used_the_bar_close():
     ad = FakeAd(live_tickets=[2], df=bars(close=1.0990))      # no deal price: the bar close is the stand-in
     events = asyncio.run(G.manage(ad, groups, tracked, magic=7, deviation=20))
     assert [(e["reason"], e["price"], e["price_source"]) for e in events] == [("BROKER_CLOSE", 1.0990, "bar_close")]
+
+
+def _htf_bars(last_closed_close, n=12):
+    """H1 bars: the last closed one closes at last_closed_close; the newest row is still forming (not used)."""
+    idx = pd.date_range("2026-01-05 00:00", periods=n, freq="1h")
+    df = pd.DataFrame({"open": 1.0990, "high": 1.1000, "low": 1.0980, "close": 1.0990}, index=idx)
+    df.iloc[-2] = [1.0990, 1.1000, min(1.0980, last_closed_close), last_closed_close]
+    df.iloc[-1] = [last_closed_close, last_closed_close, last_closed_close, last_closed_close]
+    return df
+
+
+class HtfAd(FakeAd):
+    """Serves the LTF frame for the LTF timeframe and the HTF frame for the HTF timeframe."""
+    def __init__(self, live_tickets, ltf_df, htf_df):
+        super().__init__(live_tickets, df=ltf_df)
+        self.htf_df = htf_df
+
+    async def candles(self, name, tf, count):
+        return self.htf_df if str(getattr(tf, "name", tf)).upper().endswith("H1") else self.df
+
+
+def _htf_group(tickets, htf="H1"):
+    g = PositionGroup(group_id="seq_engulfing|EURUSD|2026-01-05 00:00", symbol="EURUSD", htf_low=1.0950,
+                      protection=Protection(atr_trail_enabled=True), target_rr=2.0, ltf="M5", htf=htf)
+    for t in tickets:
+        g.add_fill(ticket=t, lots=0.10, price=1.1000)
+    return g
+
+
+def test_m5_close_below_the_htf_low_does_not_stop_when_the_htf_candle_closes_above():
+    g = _htf_group([1, 2])
+    groups = {g.group_id: g}
+    tracked = tracked_for([1, 2])
+    # M5 closes below the HTF low (1.0949), the H1 candle closes above it (1.0960): no stop
+    ad = HtfAd(live_tickets=[1, 2], ltf_df=bars(low=1.0940, high=1.0960, close=1.0949), htf_df=_htf_bars(1.0960))
+    asyncio.run(G.manage(ad, groups, tracked, magic=7, deviation=20))
+    assert ad.closed == [] and g.open_lots > 0
+
+
+def test_the_htf_candle_closing_below_the_htf_low_stops_the_group():
+    g = _htf_group([1, 2])
+    groups = {g.group_id: g}
+    tracked = tracked_for([1, 2])
+    ad = HtfAd(live_tickets=[1, 2], ltf_df=bars(low=1.0940, high=1.0960, close=1.0949), htf_df=_htf_bars(1.0940))
+    events = asyncio.run(G.manage(ad, groups, tracked, magic=7, deviation=20))
+    assert sorted(ad.closed) == [1, 2]
+    assert all(e["reason"] == "SL" for e in events)

@@ -20,7 +20,8 @@ from algolab.framework.strategies.multi import MultiTimeframeStrategy, closed
 from algolab.framework.strategies.ladder.book import LotSpec
 from algolab.framework.strategies.seq import funnel as F
 from algolab.framework.strategies.seq import sequence as Q
-from algolab.framework.strategies.seq.cycle import mtf_cons_touch_time, mtf_touch
+from algolab.framework.order_guard import stale_stop
+from algolab.framework.strategies.seq.cycle import census_mtf, mtf_cons_touch_time, mtf_touch
 from algolab.framework.strategies.seq.ladder_feed import newest_orders
 
 
@@ -146,6 +147,7 @@ class SeqStrategy(MultiTimeframeStrategy):
     def _ladder_signals(self, htf: pd.DataFrame, mtf: pd.DataFrame, ltf: pd.DataFrame) -> list:
         """One BUY per order the ladder places on the newest closed LTF bar. Empty list = nothing (fail closed).
         The broker stop is the HTF L (plan 6.5); the lots come from the ladder book."""
+        census_mtf(self.kind, mtf)            # report counts only: runs before every gate (no decision changes)
         lc = self.ladder
         # Every order built here is a BUY (the orders list below hard-codes side BUY). There is no SELL path, so no
         # SELL order can come out of this function for any kind.
@@ -176,6 +178,15 @@ class SeqStrategy(MultiTimeframeStrategy):
                                htf_atr_by_time=htf_atr,
                                target_rr=lc.target_rr, trail_enabled=lc.trail_enabled,
                                catch_up_bars=self.catch_up_bars, catch_up_max_atr=self.catch_up_max_atr)
+        # Fail closed (2026-12-18): an order whose stop is not below its entry is never built.
+        kept = []
+        for o in orders:
+            sl_level = (o.price - o.stop) if o.stop else None
+            if stale_stop("BUY", o.price, sl_level):
+                F.block("stale_stop")
+                continue
+            kept.append(o)
+        orders = kept
         F.hit("orders_emitted", len(orders))
         for o in orders:
             F.unique_hit("orders_emitted", f"{o.ocl_id}|{o.price}")
@@ -183,7 +194,7 @@ class SeqStrategy(MultiTimeframeStrategy):
                  "sl": (o.price - o.stop) if o.stop else None, "tp": 0.0,
                  "htf_low": o.htf_low, "sizing_stop": o.stop, "atr": atr_by_time.get(ltf.index[-1]),
                  "trigger_time": str(ltf.index[-1]), "pattern": self.kind, "ocl_id": o.ocl_id, "ladder": True,
-                 "atr_period": self.atr_period, "tier": o.tier,
+                 "atr_period": self.atr_period, "tier": o.tier, "htf": self.htf,
                  "order_key": f"{o.ocl_id}|{o.price:.6f}", "attr": o.attr,
                  "group_id": f"{self.name}|{self.symbol.name}|{touch_time}|{o.tier}", "ltf": self.ltf}
                 for o in orders]

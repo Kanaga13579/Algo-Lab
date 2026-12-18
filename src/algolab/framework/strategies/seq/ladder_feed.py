@@ -52,6 +52,30 @@ def _count_substages(tree_events: list, newest) -> None:
                 F.unique_hit("mtf_conservative_touch_htf_ocl", e[1])
 
 
+def _count_unique_events(plan: list, tree_events: list) -> None:
+    """Each distinct LTF and HTF event is counted ONCE over the window, keyed by its own id (owner, 2026-12-18), so
+    the numbers do not depend on how many bars the window moved. HTF OCLs are split by the MTF slot they drew from."""
+    for e in tree_events:
+        name = e[0]
+        if name == "ltf_ocl":
+            F.unique_hit("ltf_pattern_formed", e[1])               # one LTF pattern = one event
+        elif name == "ltf_agg_touch":
+            F.unique_hit("ltf_aggressive_touch", e[1])             # a status of the same LTF pattern
+        elif name == "ltf_cons_touch":
+            F.unique_hit("ltf_conservative_touch", e[1])
+    for d in plan:
+        if d.event[0] != "htf_ocl":
+            continue
+        # The same HTF OCL key as cycle.run: the MTF touch time and the HTF key time (absolute, not a window position).
+        key = f"{d.event[2].split('|')[1]}|{d.event[-1]}"
+        if d.refused is not None:
+            F.unique_hit("htf_ocl_refused", key)
+            continue
+        # The HTF OCL draws its budget from the MTF level: its stage (aggressive or conservative) is on the decision.
+        stage = d.stage if d.stage in (T.AGGRESSIVE, T.CONSERVATIVE) else "unassigned"
+        F.unique_hit(f"htf_ocl_formed_{stage}", key)           # of which: the MTF slot it drew from
+
+
 def _count_ocl_ordinals(plan: list, newest) -> None:
     """Ordinal of each LTF OCL that goes live within its HTF OCL, as the ladder numbers them: the HTF level has
     HTF_AGGRESSIVE_COUNT aggressive slots, then HTF_CONSERVATIVE_COUNT conservative slots. The slot is drawn when the
@@ -144,6 +168,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
         F.block("no_equity")
         return []
     plan = T.plan(ev.tree_events, allocation_pct, aggressive_share)
+    if F.active():
+        _count_unique_events(plan, ev.tree_events)
     decisions = {(d.event[0], d.event[1], d.event[-1]): d for d in plan}
     newest = ltf.index[-1]
     # Audit 2026-12-12: orders are offered on the newest closed bar and on up to catch_up_bars-1 earlier bars, so a

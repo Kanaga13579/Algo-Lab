@@ -130,14 +130,30 @@ def live_blockers(rules: PersonalRules) -> list[str]:
     return out
 
 
+_PERSONAL_CACHE: dict = {}
+
+
 def load_personal(path: Path) -> PersonalRules:
+    """Reads and validates the personal risk file. Re-read only when the file's size or modification time changes
+    (2026-12-17, run cost: this was read from disk on every bar of a replay or cycle)."""
+    p = Path(path)
     try:
-        cfg = json.loads(Path(path).read_text(encoding="utf-8"))
+        st_ = p.stat()
+    except FileNotFoundError as e:
+        raise PersonalError(f"missing {path}") from e
+    key = (str(p), st_.st_size, st_.st_mtime_ns)
+    hit = _PERSONAL_CACHE.get(str(p))
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    try:
+        cfg = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError as e:
         raise PersonalError(f"missing {path}") from e
     except json.JSONDecodeError as e:
-        raise PersonalError(f"invalid JSON in {Path(path).name}: {e}") from e
-    return PersonalRules.from_dict(cfg)
+        raise PersonalError(f"invalid JSON in {p.name}: {e}") from e
+    rules = PersonalRules.from_dict(cfg)
+    _PERSONAL_CACHE[str(p)] = (key, rules)
+    return rules
 
 
 assert set(TYPES) == {f.name for f in fields(PersonalRules)}, "every personal setting needs a type"
