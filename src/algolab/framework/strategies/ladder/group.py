@@ -70,7 +70,7 @@ class PositionGroup:
     closed_lots: float = 0.0
     stop: float = 0.0
     be_armed: bool = False
-    best_close: float = 0.0
+    best_close: Optional[float] = None      # None = not armed yet (D-E: 0.0 was a marker; prices are never 0)
     trail: Optional[float] = None
     closed: bool = False
     exit_mode: str = EXIT_LEGACY
@@ -78,8 +78,11 @@ class PositionGroup:
     # bar, or a wick, does not stop the group. htf=None is a group saved before this rule: it keeps the old LTF close.
     htf: Optional[str] = None
     last_stop_bar: Optional[str] = None      # the HTF bar (ISO time) last checked against the stop
+    side: str = "BUY"                       # SELL mirror (plan rev 2). htf_low holds the HTF HIGH for a SELL group.
 
     def __post_init__(self) -> None:
+        if self.side not in ("BUY", "SELL"):
+            raise ValueError(f"unknown side {self.side!r}")
         if self.exit_mode not in EXIT_MODES:
             raise ValueError(f"unknown exit_mode {self.exit_mode!r}")
         if self.exit_mode == EXIT_FIXED_RR and self.target_rr is None:
@@ -112,9 +115,11 @@ class PositionGroup:
     @property
     def risk(self) -> Optional[float]:
         avg = self.average_entry
-        if avg is None or avg <= self.htf_low:
+        if avg is None:
             return None
-        return avg - self.htf_low
+        if self.side == "SELL":
+            return None if avg >= self.htf_low else self.htf_low - avg      # htf_low = HTF high for a SELL
+        return None if avg <= self.htf_low else avg - self.htf_low
 
     @property
     def planned_loss_distance(self) -> Optional[float]:
@@ -123,9 +128,16 @@ class PositionGroup:
         child has no stop or a stop that is not below its entry (a BUY): the risk is unknown (fail closed)."""
         total = 0.0
         for c in self.children:
-            if c.stop is None or not c.stop < c.price:
+            if c.stop is None:
                 return None
-            total += c.lots * (c.price - c.stop)
+            if self.side == "SELL":
+                if not c.stop > c.price:
+                    return None
+                total += c.lots * (c.stop - c.price)
+            else:
+                if not c.stop < c.price:
+                    return None
+                total += c.lots * (c.price - c.stop)
         return total
 
     @property
@@ -133,6 +145,8 @@ class PositionGroup:
         r = self.risk
         if self.target_rr is None or r is None:
             return None
+        if self.side == "SELL":
+            return self.average_entry - self.target_rr * r
         return self.average_entry + self.target_rr * r
 
     @property
@@ -140,14 +154,17 @@ class PositionGroup:
         r = self.risk
         if r is None:
             return None
+        if self.side == "SELL":
+            return self.average_entry - self.protection.breakeven_rr * r
         return self.average_entry + self.protection.breakeven_rr * r
 
     def _be_floor(self) -> float:
         avg = self.average_entry
         p = self.protection
+        sign = -1.0 if self.side == "SELL" else 1.0          # the floor sits on the profit side of the average
         if p.round_trip_cost_pips is not None:
-            return avg + p.round_trip_cost_pips * self.pip
-        return avg + abs(avg) * p.round_trip_cost_pct / 100.0
+            return avg + sign * p.round_trip_cost_pips * self.pip
+        return avg + sign * abs(avg) * p.round_trip_cost_pct / 100.0
 
     # ---- orders ----
 
@@ -192,39 +209,58 @@ class PositionGroup:
         """Target only: a high that reaches the target closes the group. Stop-out is checked on closed bars."""
         if self.open_lots <= 0 or self.closed:
             return None
-        if self.target is not None and high + _PRICE_EPS >= self.target:
+        if self.target is not None and self._reached_target(high, low):
             return self._close_all("TP")
         return None
 
+    def _reached_target(self, high: float, low: float) -> bool:
+        if self.side == "SELL":
+            return low - _PRICE_EPS <= self.target
+        return high + _PRICE_EPS >= self.target
+
     def on_closed_bar(self, *, high: float, close: float, atr: Optional[float],
-                      stop_close: Optional[float] = None, stop_bar: Optional[str] = None) -> Optional[str]:
-        """stop_close / stop_bar: the close and time of the newest CLOSED HTF bar, or None when no new HTF bar has
-        closed since the last call. For a group with an HTF timeframe, the stop is checked only against those."""
+                      stop_close: Optional[float] = None, stop_bar: Optional[str] = None,
+                      low: Optional[float] = None) -> Optional[str]:
+        """stop_close / stop_bar: the close and time of the newest CLOSED HTF bar (None when no new HTF bar has closed).
+        For a group with an HTF timeframe the stop is checked only against those (owner rule 2026-12-17). SELL mirrors
+        every rule: stop-out above the stop, breakeven armed on a low, trail on the lowest close, trail = best + mult*ATR.
+        `low` is required for a SELL (fail closed)."""
         if self.open_lots <= 0 or self.closed:
             return None
+        sell = self.side == "SELL"
+        if sell and low is None:
+            raise ValueError("a SELL group needs the bar low on closed bars (fail closed)")
         if self.htf is not None:
             if stop_bar is not None and stop_bar != self.last_stop_bar:
                 self.last_stop_bar = stop_bar
-                if stop_close is not None and stop_close < self.stop:
+                if stop_close is not None and ((stop_close > self.stop) if sell else (stop_close < self.stop)):
                     return self._close_all("SL")
-        elif close < self.stop:                       # legacy group: unchanged
+        elif (close > self.stop) if sell else (close < self.stop):       # legacy group: unchanged for BUY
             return self._close_all("SL")
         if self.exit_mode == EXIT_FIXED_RR:
             return None                       # fixed target only: no breakeven, no trail
-        if self.trail is not None and close < self.trail:
+        if self.trail is not None and ((close > self.trail) if sell else (close < self.trail)):
             return self._close_all("TRAIL")
-        if not self.be_armed and self.be_trigger is not None and high + _PRICE_EPS >= self.be_trigger:
-            self.be_armed = True
-            self.stop = max(self.stop, self._be_floor())
-        if self.best_close == 0.0:
+        if self.be_trigger is not None:
+            armed_now = (low - _PRICE_EPS <= self.be_trigger) if sell else (high + _PRICE_EPS >= self.be_trigger)
+            if not self.be_armed and armed_now:
+                self.be_armed = True
+                self.stop = min(self.stop, self._be_floor()) if sell else max(self.stop, self._be_floor())
+        if self.best_close is None:
             self.best_close = self.average_entry
-        self.best_close = max(self.best_close, close)
+        self.best_close = min(self.best_close, close) if sell else max(self.best_close, close)
         p = self.protection
         if self.be_armed and p.atr_trail_enabled and atr is not None and atr > 0:
-            candidate = max(self.best_close - p.atr_multiplier * atr, 0.0)
-            new_trail = max(candidate, self.stop, self.htf_low)
-            if self.trail is None or new_trail > self.trail:
-                self.trail = new_trail
+            if sell:
+                candidate = self.best_close + p.atr_multiplier * atr      # no clamp (D-E)
+                new_trail = min(candidate, self.stop, self.htf_low)
+                if self.trail is None or new_trail < self.trail:
+                    self.trail = new_trail
+            else:
+                candidate = self.best_close - p.atr_multiplier * atr      # no clamp (D-E): htf_low > 0 keeps the result
+                new_trail = max(candidate, self.stop, self.htf_low)
+                if self.trail is None or new_trail > self.trail:
+                    self.trail = new_trail
         return None
 
     # ---- persistence: the runner stores groups between cycles (a new Bot is built every cycle) ----
@@ -236,7 +272,7 @@ class PositionGroup:
                 "children": [{"ticket": c.ticket, "lots": c.lots, "price": c.price, "stop": c.stop}
                              for c in self.children],
                 "pending_lots": self.pending_lots, "cancelled_lots": self.cancelled_lots,
-                "closed_lots": self.closed_lots, "stop": self.stop, "be_armed": self.be_armed,
+                "closed_lots": self.closed_lots, "stop": self.stop, "be_armed": self.be_armed, "side": self.side,
                 "best_close": self.best_close, "trail": self.trail, "closed": self.closed,
                 "exit_mode": self.exit_mode, "htf": self.htf, "last_stop_bar": self.last_stop_bar}
 
@@ -253,11 +289,13 @@ class PositionGroup:
         g.closed_lots = float(d.get("closed_lots", 0.0))
         g.stop = float(d.get("stop", g.htf_low))
         g.be_armed = bool(d.get("be_armed", False))
-        g.best_close = float(d.get("best_close", 0.0))
+        bc = d.get("best_close")                # stored states from before D-E wrote 0.0 for "not armed"
+        g.best_close = None if bc is None or float(bc) == 0.0 else float(bc)
         g.trail = d.get("trail")
         g.closed = bool(d.get("closed", False))
         g.exit_mode = str(d.get("exit_mode", EXIT_LEGACY))
         g.htf = d.get("htf")
         g.last_stop_bar = d.get("last_stop_bar")
+        g.side = str(d.get("side", "BUY"))       # groups stored before the SELL mirror are BUY
         return g
 

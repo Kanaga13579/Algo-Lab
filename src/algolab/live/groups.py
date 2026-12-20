@@ -141,7 +141,8 @@ async def _manage_one_group(ad, groups: dict, gid: str, g, tracked: dict, live: 
         probe = copy.deepcopy(g)
         why = probe.intrabar_exit(high=float(last["high"]), low=float(last["low"])) or \
             probe.on_closed_bar(high=float(last["high"]), close=float(last["close"]), atr=atr,
-                                stop_close=stop_close, stop_bar=stop_bar)
+                                stop_close=stop_close, stop_bar=stop_bar,
+                                low=float(last["low"]))
         if why:
             log.warning("DRY RUN: group %s would exit (%s); nothing sent", gid, why)
             alerts.send(f"DRY RUN: {g.symbol} group would exit ({why}); nothing sent", "WARNING",

@@ -31,7 +31,7 @@ from algolab.ops import state as st
 
 log = logging.getLogger(__name__)
 
-NO_SWEEP_KINDS = {"ocl_bottom"}
+NO_SWEEP_KINDS = {"ocl_bottom", "ocl_bottom_sell"}
 HIGHER_LEVEL_EVENTS = ("htf_ocl", "htf_cons_touch", "htf_invalidated", "mtf_cons_touch")
 
 
@@ -49,6 +49,17 @@ class Cycle:
 class CycleEvents:
     cycles: List[Cycle]
     tree_events: List[Tuple]         # ("htf_ocl", id, time) etc., ready for tree.plan after sorting
+
+
+def _breach(c, level, sell: bool) -> bool:
+    """A close that breaks a level against its side: BUY below the level, SELL above it (plan rev 2, L1)."""
+    return c > level if sell else c < level
+
+
+def _valid_above_ceiling(key: float, close: float, ceiling: Optional[float]) -> bool:
+    """SELL mirror of _valid_below_floor: the key is above the ceiling (the high of the last invalidated OCL), or the
+    OCL closes below it."""
+    return ceiling is None or key > ceiling or close < ceiling
 
 
 def _ocl_start(end: int, ocl: dict) -> int:
@@ -69,7 +80,8 @@ def _scan(mtf: pd.DataFrame, kind: str, end: int, level: float):
     touch = next((k for k in range(first, n_m + 1) if ml[k] <= level <= mh[k]), None)
     if touch is None:
         return None
-    inval = next((k for k in range(touch + 1, n_m + 1) if mc[k] < pattern_low), None)
+    sell = Q.side_of(kind) == "SELL"
+    inval = next((k for k in range(touch + 1, n_m + 1) if _breach(mc[k], pattern_low, sell)), None)
     return touch, inval, pattern_low
 
 
@@ -104,6 +116,7 @@ def _setup_record(mtf: pd.DataFrame, kind: str, end: int, level: float):
     n_m = len(mtf) - 1
     lo = end - _TOUCH_LOOK
     fixed_first = kind not in Q.FAIL_KINDS           # the touch can start at end+1 for these kinds only
+    sell = Q.side_of(kind) == "SELL"
     key = (kind, float(level))
     entries = _TOUCH_MEMO.get(key, [])
     for n_, ent in enumerate(entries):
@@ -120,10 +133,10 @@ def _setup_record(mtf: pd.DataFrame, kind: str, end: int, level: float):
             touch = next((k for k in range(hi + 1, n_m + 1) if l[k] <= level <= h[k]), None)
             if touch is not None:
                 ent["touch_rel"] = touch - end
-                inv = next((k for k in range(touch + 1, n_m + 1) if c[k] < plow), None)
+                inv = next((k for k in range(touch + 1, n_m + 1) if _breach(c[k], plow, sell)), None)
                 ent["inval_rel"] = (inv - end) if inv is not None else None
         elif ent["inval_rel"] is None:
-            inv = next((k for k in range(hi + 1, n_m + 1) if c[k] < plow), None)
+            inv = next((k for k in range(hi + 1, n_m + 1) if _breach(c[k], plow, sell)), None)
             ent["inval_rel"] = (inv - end) if inv is not None else None
         ent["hi_rel"] = n_m - end
         ent["snap"] = tuple(np.array(a[lo: n_m + 1], copy=True) for a in (o, h, l, c))
@@ -148,7 +161,7 @@ def _setup_record(mtf: pd.DataFrame, kind: str, end: int, level: float):
         return None                                  # a confirm can still move the start: decided again next time
     inval = None
     if touch is not None:
-        inval = next((k for k in range(touch + 1, n_m + 1) if c[k] < pattern_low), None)
+        inval = next((k for k in range(touch + 1, n_m + 1) if _breach(c[k], pattern_low, sell)), None)
     if len(_TOUCH_MEMO) >= _TOUCH_MEMO_KEYS_MAX:
         _TOUCH_MEMO.clear()
     entries = _TOUCH_MEMO.setdefault(key, [])
@@ -187,8 +200,17 @@ def _mtf_touches_raw(kind: str, mtf: pd.DataFrame) -> list:
 
 
 def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
-    """Lowest low of the MTF setup candles: the MTF invalidation price."""
-    _, _, ml, _ = _arrays(mtf)
+    """Lowest low of the MTF setup candles: the MTF invalidation price. For a SELL kind, the highest high of the setup
+    candles (SELL mirror, plan rev 2)."""
+    _, mh, ml, _ = _arrays(mtf)
+    if Q.side_of(kind) == "SELL":
+        if kind in ("egpattern_open_sell", "egpattern_body_sell"):
+            return float(max(mh[end - 1], mh[end]))
+        if kind in ("ocl_top_sell", "ocl_bottom_sell"):
+            fail = P.ocl_fail_top_sell(mtf, end) if kind == "ocl_top_sell" else P.ocl_fail_bottom_sell_level(mtf, end)
+            return None if fail is None else float(max(mh[fail["start"]: end + 1]))
+        ocl = P.ocl_rrg_sell(mtf, end)
+        return None if ocl is None else float(max(mh[_ocl_start(end, ocl): end + 1]))
     if kind in ("egpattern_open", "egpattern_body"):
         return float(min(ml[end - 1], ml[end]))
     if kind in ("ocl_top", "ocl_bottom"):           # owner rule 2026-12-16: the sell-fail OCLs have their own shape
@@ -203,9 +225,11 @@ def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
     return float(min(ml[start: end + 1]))
 
 
-def _first_sweep_after_raw(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
-    """The newest HTF swing low formed before the MTF touch that is broken at or after it: (swing_i, sweep_k)."""
-    low = htf["low"].to_numpy(dtype=float)
+def _first_sweep_after_raw(htf: pd.DataFrame, touch_time, side: str = "BUY") -> Optional[tuple]:
+    """The newest HTF swing (low for BUY, high for SELL) formed before the MTF touch that is broken at or after it:
+    (swing_i, sweep_k)."""
+    sell = side == "SELL"
+    low = htf["high" if sell else "low"].to_numpy(dtype=float)
     # The index is time-ordered, so "index[k] >= touch_time" is "k >= pos". One searchsorted replaces a pandas
     # lookup per candidate (the replay's main cost before this change).
     pos = int(htf.index.searchsorted(touch_time, side="left"))
@@ -213,14 +237,14 @@ def _first_sweep_after_raw(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
     # swings are read newest first and the first one with a sweep is the answer: the same pair, found without
     # scanning the older swings (plan rev 3.2, the replay's main scan).
     for i in range(min(pos, len(htf) - 1) - 1, 0, -1):
-        got = P.swing_pattern(htf, i)
+        got = P._swing_pattern_sell_raw(htf, i) if sell else P.swing_pattern(htf, i)
         if got is None:
             continue
         j, level = got
         first = max(i + 1, j + 1, pos)
-        # The first bar from `first` on whose low is under the level: a SWEEP (a wick through the swing low). A sweep
-        # does not invalidate. Invalidation is a candle CLOSE under the level (htf_invalid_time, the MTF and LTF rules).
-        hit = np.flatnonzero(low[first:] < level)
+        # The first bar from `first` on that wicks through the swing: a SWEEP (under the low for BUY, over the high for
+        # SELL). A sweep does not invalidate. Invalidation is a candle CLOSE beyond the level (htf_invalid_time).
+        hit = np.flatnonzero((low[first:] > level) if sell else (low[first:] < level))
         if hit.size:
             return (i, first + int(hit[0]))
     return None
@@ -240,22 +264,27 @@ def _valid_below_floor(key: float, close: float, floor: Optional[float]) -> bool
     return floor is None or key < floor or close > floor
 
 
-def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float], before_time=None):
+def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float], before_time=None, side: str = "BUY"):
     """First HTF OCL (oldest first) forming at or after start_time whose key is touched after it forms.
     With a floor, the key must sit below it. Returns (end_index, ocl, touch_index) or None.
     Audit 2026-12-12: an OCL whose key is not touched yet no longer stops the search. A later OCL that is touched is
     returned, so a second OCL formed while the first is still waiting is seen."""
     _, hh, hl, _ = _arrays(htf)
+    sell = side == "SELL"
     # The index is sorted, so "index[m] < start_time" is "m < first": one binary search, not a scan from bar 3.
     first = max(3, int(htf.index.searchsorted(start_time, side="left")))
     for m in range(first, len(htf)):
         if before_time is not None and htf.index[m] >= before_time:
             break                             # owner (2026-12-12): the OCL must form before the sweep is voided
-        o = P.ocl_rrg(htf, m)
+        o = P.ocl_rrg_sell(htf, m) if sell else P.ocl_rrg(htf, m)
         if o is None:
             continue
-        if floor is not None and not _valid_below_floor(o["key_level"], float(htf["close"].iloc[m]), floor):
-            continue
+        if floor is not None:
+            close = float(htf["close"].iloc[m])
+            ok = _valid_above_ceiling(o["key_level"], close, floor) if sell else \
+                _valid_below_floor(o["key_level"], close, floor)
+            if not ok:
+                continue
         key = o["key_level"]
         hit = np.flatnonzero((hl[m + 1:] <= key) & (key <= hh[m + 1:]))   # first touch after m, vectorised
         if not hit.size:
@@ -264,15 +293,20 @@ def _htf_stage_raw(htf: pd.DataFrame, start_time, floor: Optional[float], before
     return None
 
 
-def htf_low_of(htf: pd.DataFrame, m: int, ocl: dict) -> float:
-    _, _, hl, _ = _arrays(htf)
+def htf_low_of(htf: pd.DataFrame, m: int, ocl: dict, side: str = "BUY") -> float:
+    """The HTF structure level of an OCL: its lowest low for BUY, its highest high for SELL (the HTF high)."""
+    _, hh, hl, _ = _arrays(htf)
+    if side == "SELL":
+        return float(max(hh[_ocl_start(m, ocl): m + 1]))
     return float(min(hl[_ocl_start(m, ocl): m + 1]))
 
 
-def htf_invalid_time(htf: pd.DataFrame, after_index: int, htf_low: float):
+def htf_invalid_time(htf: pd.DataFrame, after_index: int, htf_low: float, side: str = "BUY"):
+    """First HTF closed bar that breaks the structure level: a close below it (BUY), or above the HTF high (SELL)."""
     hc = htf["close"].to_numpy(dtype=float)
+    sell = side == "SELL"
     for p in range(after_index + 1, len(htf)):
-        if hc[p] < htf_low:
+        if _breach(hc[p], htf_low, sell):
             return htf.index[p]
     return None
 
@@ -313,6 +347,13 @@ def mtf_cons_touch_time(kind: str, mtf: pd.DataFrame, touch_time, mtf_inval_time
 _LTF_BUF_CAP = 1024               # bars of history a kept run holds for its continuity check (frames are window_bars long)
 
 
+def _ns(index: pd.DatetimeIndex) -> np.ndarray:
+    """Bar times as int64 nanoseconds, the unit Timestamp.value uses. pandas 3 stores some indexes in microseconds, so
+    asi8 alone is NOT comparable with Timestamp.value (audit 2026-12-18: the LTF resume check failed on every bar and
+    rebuilt the run from the window, which lost patterns once the window slid past their first candle)."""
+    return index.as_unit("ns").asi8
+
+
 class _LtfRun:
     """One LTF OCL loop, kept between cycles and across restarts (2026-12-16: persisted under state/ltf_runs/).
     The loop's own clock is `seq`, the number of bars it has processed, not an index into the frame, so the state
@@ -322,7 +363,8 @@ class _LtfRun:
     from the bar after that. A first close that fails the confirm voids the candidate.
     A kept run is reused only if the frame holds the same bars it read, by time and by price (see _resume_pos)."""
 
-    def __init__(self, after_time, htf_low: float, htf_inval_time, mtf_inval_time) -> None:
+    def __init__(self, after_time, htf_low: float, htf_inval_time, mtf_inval_time, side: str = "BUY") -> None:
+        self.side = side                       # "BUY" or "SELL" (plan rev 2). For a SELL, "low" below means the high.
         self.after_time = after_time
         self.htf_low = htf_low
         self.htf_inval_time = htf_inval_time
@@ -350,7 +392,7 @@ class _LtfRun:
         k = len(ltf) - start
         if k <= 0:
             return
-        ns = ltf.index.asi8[start:]
+        ns = _ns(ltf.index)[start:]
         need = self._n + k
         if need > len(self._buf):
             grown = np.empty((max(need, 2 * len(self._buf), 64), 4))
@@ -374,7 +416,7 @@ class _LtfRun:
         k = last_pos + 1
         if k <= 0 or k > self._n:
             return False
-        if not np.array_equal(self._tbuf[self._n - k: self._n], ltf.index.asi8[:k]):
+        if not np.array_equal(self._tbuf[self._n - k: self._n], _ns(ltf.index)[:k]):
             return False
         o, h, l, c = _arrays(ltf)
         b = self._buf[self._n - k: self._n]
@@ -404,12 +446,13 @@ class _LtfRun:
         aggressive touch until its own close below its low. Then the next LTF OCL must form below that low (the
         floor, kept until the next invalidation). Its stop is the HTF invalidation, not this one."""
         seq = self.seq
+        sell = self.side == "SELL"
         if k == n_l:
             F.hit("ltf_window_checked")           # the loop reached the newest bar without an invalidation
             F.unique_hit("ltf_window_checked", self.after_time)
         if self.active:
             cur = self.active[0]
-            if seq > cur["born"] and lc[k] < cur["low"]:
+            if seq > cur["born"] and _breach(lc[k], cur["low"], sell):
                 self.prev_low = cur["low"]        # the floor for the next LTF OCL
                 self.events.append(("invalidated", cur["id"], cur["low"], t))
                 self.tree.append(("ltf_invalidated", cur["id"], t))
@@ -422,10 +465,10 @@ class _LtfRun:
                     self.tree.append(("ltf_cons_touch", cur["id"], t))
                     cur["cons_touched"] = True
                 return
-        dropped = [p for p in self.pending if seq > p["born"] and lc[k] < p["low"]]
+        dropped = [p for p in self.pending if seq > p["born"] and _breach(lc[k], p["low"], sell)]
         for p in dropped:                         # a pending pattern killed before touch
             F.unique_hit("ltf_pending_invalidated", p["id"])
-        self.pending = [p for p in self.pending if not (seq > p["born"] and lc[k] < p["low"])]
+        self.pending = [p for p in self.pending if not (seq > p["born"] and _breach(lc[k], p["low"], sell))]
         chosen = next((p for p in self.pending
                        if p["touch_after"] is not None and seq > p["touch_after"]
                        and ll[k] <= p["agg"] <= lh[k]), None)
@@ -441,8 +484,12 @@ class _LtfRun:
         # voids it. This runs after the touch check, so the confirm bar itself cannot touch.
         survivors = []
         for p in self.pending:
-            if p["fail"] and p["touch_after"] is None and seq > p["born"] and lc[k] > p["thr"]:
-                if lc[k] > lo[k] and P._body_over_half(lo, lh, ll, lc, k):
+            # the confirm is a close THROUGH the threshold in the trade's direction (BUY: above it; SELL: below it).
+            # It is not a breach, so it is written out per side (an earlier edit reused _breach and flipped BUY).
+            if p["fail"] and p["touch_after"] is None and seq > p["born"] and (
+                    (lc[k] < p["thr"]) if sell else (lc[k] > p["thr"])):
+                # BUY: a strong green close above the level; SELL: a strong red close below it
+                if (lc[k] < lo[k] if sell else lc[k] > lo[k]) and P._body_over_half(lo, lh, ll, lc, k):
                     p["touch_after"] = seq
                 else:
                     F.unique_hit("ltf_pending_invalidated", p["id"])
@@ -451,9 +498,12 @@ class _LtfRun:
         self.pending = survivors
         # One LTF OCL at a time, pending or live (owner rule 2026-12-12): its HTF budget is drawn when it forms, so a
         # second OCL formed behind a pending one would find no slot left to touch with.
-        found = P.ltf_patterns(ltf, k, confirm_scan=False) if not self.pending else []
+        found = (P.ltf_patterns_sell if sell else P.ltf_patterns)(ltf, k, confirm_scan=False) if not self.pending else []
         floor = self.prev_low
-        formed = [o for o in found if floor is None or _valid_below_floor(o["key_level"], float(lc[k]), floor)]
+        if sell:
+            formed = [o for o in found if floor is None or _valid_above_ceiling(o["key_level"], float(lc[k]), floor)]
+        else:
+            formed = [o for o in found if floor is None or _valid_below_floor(o["key_level"], float(lc[k]), floor)]
         if k == n_l and len(formed) < len(found):
             F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the floor
             F.unique_hit("ltf_duplicate_or_cooldown_blocked", f"{t}|{len(found) - len(formed)}")
@@ -462,7 +512,7 @@ class _LtfRun:
             fail = bool(o.get("confirm_pending"))
             cand = {"id": f"{ltf.index[k]}|{o['break']}", "born": seq,
                     "agg": float(o["key_level"]), "cons": float(o["conservative"]),
-                    "low": float(min(ll[s_: s_ + o["pattern_len"]])),
+                    "low": float((max if sell else min)((lh if sell else ll)[s_: s_ + o["pattern_len"]])),
                     "agg_touched": False, "cons_touched": False,
                     "fail": fail, "thr": float(o["confirm"]) if fail else None,
                     "touch_after": None if fail else seq}
@@ -483,7 +533,7 @@ class _LtfRun:
 
         n = self._n
         return {
-            "after": ts(self.after_time), "htf_low": float(self.htf_low),
+            "side": self.side, "after": ts(self.after_time), "htf_low": float(self.htf_low),
             "htf_inval": ts(self.htf_inval_time), "mtf_inval": ts(self.mtf_inval_time),
             "last_t": ts(self.last_t), "seq": int(self.seq),
             "active": [cand(p) for p in self.active], "pending": [cand(p) for p in self.pending],
@@ -506,7 +556,8 @@ class _LtfRun:
                     "thr": None if q["thr"] is None else float(q["thr"]),
                     "touch_after": None if q["touch_after"] is None else int(q["touch_after"])}
 
-        run = cls(tsv(d["after"]), float(d["htf_low"]), tsv(d["htf_inval"]), tsv(d["mtf_inval"]))
+        run = cls(tsv(d["after"]), float(d["htf_low"]), tsv(d["htf_inval"]), tsv(d["mtf_inval"]),
+                  side=str(d.get("side", "BUY")))     # runs saved before the SELL mirror are BUY
         run.last_t = tsv(d["last_t"])
         run.seq = int(d["seq"])
         run.active = [cand(q) for q in d["active"]]
@@ -547,12 +598,12 @@ def clear_ltf_runs(forget_disk: bool = False) -> None:
 
 
 def _key_text(key) -> str:
-    after, htf_low, htf_inval, mtf_inval = key
+    after, htf_low, htf_inval, mtf_inval, side = key
 
     def ts(x):
         return "-" if x is None else str(int(pd.Timestamp(x).value))
 
-    return f"{ts(after)}|{float(htf_low)!r}|{ts(htf_inval)}|{ts(mtf_inval)}"
+    return f"{ts(after)}|{float(htf_low)!r}|{ts(htf_inval)}|{ts(mtf_inval)}|{side}"
 
 
 def _key_file(key) -> str:
@@ -564,7 +615,7 @@ def _resume_pos(run: _LtfRun, ltf: pd.DataFrame) -> int:
     and price, up to that bar). -1 otherwise: the run must then be rebuilt from the frame (fail closed)."""
     if run.last_t is None:
         return -1
-    ns = ltf.index.asi8
+    ns = _ns(ltf.index)
     v = run.last_t.value
     k_ = int(np.searchsorted(ns, v, side="left"))
     pos = k_ if (k_ < len(ns) and ns[k_] == v) else -1
@@ -603,8 +654,9 @@ def _persist(key, run: _LtfRun) -> None:
     st.write_json(_key_file(key), {"key": _key_text(key), "run": run.to_dict()})
 
 
-def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time) -> _LtfRun:
-    key = (after_time, htf_low, htf_inval_time, mtf_inval_time)
+def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time,
+             side: str = "BUY") -> _LtfRun:
+    key = (after_time, htf_low, htf_inval_time, mtf_inval_time, side)
     run = _LTF_RUNS.get(key)
     pos = -1
     if run is not None:
@@ -619,7 +671,7 @@ def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_
         run.advance(ltf, pos + 1)
         run.keep(ltf, pos + 1)
     else:
-        run = _LtfRun(after_time, htf_low, htf_inval_time, mtf_inval_time)
+        run = _LtfRun(after_time, htf_low, htf_inval_time, mtf_inval_time, side=side)
         run.advance(ltf, 0)
         run.keep(ltf, 0)
         _LTF_RUNS[key] = run
@@ -630,10 +682,11 @@ def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_
     return run
 
 
-def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time, tree: list):
+def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time, tree: list,
+             side: str = "BUY"):
     """LTF OCL loop after after_time. Returns (status, end_time, paused, events). Tree events are appended to tree.
     Kept between calls (see _LtfRun): each bar is processed once."""
-    run = _ltf_run(ltf, after_time, htf_low, htf_inval_time, mtf_inval_time)
+    run = _ltf_run(ltf, after_time, htf_low, htf_inval_time, mtf_inval_time, side)
     tree.extend(run.tree)
     paused = run.prev_low is not None and run.status == "waiting"
     return run.status, run.end_time, paused, list(run.events)
@@ -689,21 +742,23 @@ def mtf_touches(kind: str, mtf: pd.DataFrame) -> list:
     return res[key]
 
 
-def first_sweep_after(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
-    """Memoised _first_sweep_after_raw, keyed by the HTF bars and the touch time."""
+def first_sweep_after(htf: pd.DataFrame, touch_time, side: str = "BUY") -> Optional[tuple]:
+    """Memoised _first_sweep_after_raw, keyed by the HTF bars, the side and the touch time (L2: a SELL sweep and a BUY
+    sweep at the same time are different results)."""
     res = _results_for(htf)
-    key = ("sweep", touch_time)
+    key = ("sweep", side, touch_time)
     if key not in res:
-        res[key] = _first_sweep_after_raw(htf, touch_time)
+        res[key] = _first_sweep_after_raw(htf, touch_time, side)
     return res[key]
 
 
-def htf_stage(htf: pd.DataFrame, start_time, floor: Optional[float], before_time=None):
-    """Memoised _htf_stage_raw, keyed by the HTF bars, start, floor and the limit. Returns a fresh copy of the OCL dict."""
+def htf_stage(htf: pd.DataFrame, start_time, floor: Optional[float], before_time=None, side: str = "BUY"):
+    """Memoised _htf_stage_raw, keyed by the HTF bars, the side, start, floor and the limit (L2). Returns a fresh copy
+    of the OCL dict."""
     res = _results_for(htf)
-    key = ("stage", start_time, floor, before_time)
+    key = ("stage", side, start_time, floor, before_time)
     if key not in res:
-        got = _htf_stage_raw(htf, start_time, floor, before_time)
+        got = _htf_stage_raw(htf, start_time, floor, before_time, side)
         res[key] = None if got is None else (got[0], dict(got[1]), got[2])
     got = res[key]
     return None if got is None else (got[0], dict(got[1]), got[2])
@@ -732,6 +787,7 @@ def census_mtf(kind: str, mtf: pd.DataFrame) -> None:
 
 
 def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, sweep_on: bool = True) -> Optional[CycleEvents]:
+    side = Q.side_of(kind)                        # plan rev 2, Step 4b: the SELL cycle mirrors every BUY step
     """Every live MTF setup, its live HTF OCLs and their LTF OCLs, as cycles and timed tree events (audit 2026-12-12).
     An MTF setup is live from its touch until its invalidation. An HTF OCL is live from its key touch until its own
     invalidation. An LTF OCL that forms in two HTF cycles belongs to the older one (the other cycle drops it).
@@ -750,7 +806,7 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, s
         if kind in NO_SWEEP_KINDS or not sweep_on:
             start = touch_time
         else:
-            sweep = first_sweep_after(htf, touch_time)
+            sweep = first_sweep_after(htf, touch_time, side)
             if F.active() and htf_swing_seen(htf, touch_time):
                 F.hit("htf_swing_found")
                 F.unique_hit("htf_swing_found", touch_time)
@@ -760,9 +816,14 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, s
             # Owner (2026-12-12, option A): a sweep is a wick under the swing low. It is confirmed only if an OCL forms
             # before a candle CLOSES under that low. That close voids the sweep, so the first OCL must form before it.
             sweep_i, sweep_k = sweep
-            swing_level = P.swing_pattern(htf, sweep_i)[1]
-            closes = htf["close"].to_numpy(dtype=float)
-            under = np.flatnonzero(closes[sweep_k:] < swing_level)
+            if side == "SELL":
+                swing_level = P._swing_pattern_sell_raw(htf, sweep_i)[1]
+                closes = htf["close"].to_numpy(dtype=float)
+                under = np.flatnonzero(closes[sweep_k:] > swing_level)     # a close above the swing high voids it
+            else:
+                swing_level = P.swing_pattern(htf, sweep_i)[1]
+                closes = htf["close"].to_numpy(dtype=float)
+                under = np.flatnonzero(closes[sweep_k:] < swing_level)
             void_time = htf.index[sweep_k + int(under[0])] if under.size else None
         seg: List[Tuple] = []
         cons = mtf_cons_touch_time(kind, mtf, touch_time, mtf_inval, end=end)
@@ -773,20 +834,20 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, s
         floor = None
         while True:
             # only the first OCL after a sweep is limited by the sweep's void time; later ones start at an invalidation
-            h = htf_stage(htf, start, floor, void_time if floor is None else None)
+            h = htf_stage(htf, start, floor, void_time if floor is None else None, side)
             if h is None:
                 break
             m, ocl, hp = h
-            low = htf_low_of(htf, m, ocl)
+            low = htf_low_of(htf, m, ocl, side)
             key_time = htf.index[hp]
-            inval = htf_invalid_time(htf, hp, low)
+            inval = htf_invalid_time(htf, hp, low, side)
             htf_id = f"{mtf_id}|{key_time}"
             seg.append(("htf_ocl", htf_id, mtf_id, key_time))
             cons_t = htf_cons_touch_time(htf, hp, ocl, inval)
             if cons_t is not None:
                 seg.append(("htf_cons_touch", htf_id, cons_t))
             ltf_tree: list = []
-            status, _, _, events = ltf_loop(ltf, key_time, low, inval, mtf_inval, ltf_tree)
+            status, _, _, events = ltf_loop(ltf, key_time, low, inval, mtf_inval, ltf_tree, side)
             if inval is not None:
                 seg.append(("htf_invalidated", htf_id, inval))
             cyc = Cycle(status=status, htf_low=low, htf_key_time=key_time, events=list(events),

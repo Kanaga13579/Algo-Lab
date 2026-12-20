@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 from algolab.framework.strategies import MultiTimeframeStrategy, Strategy
 from algolab.framework.strategies.ladder.group import PositionGroup
-from algolab.framework.order_guard import stale_stop
+from algolab.framework.order_guard import crossed_market, stale_stop, moved_stop_action
 from algolab.framework.symbol import CandleCache
 from algolab.framework.strategies.seq import funnel as F   # gate scopes per strategy (plan rev 2, Phase 5)
 import re as _re
@@ -126,11 +126,13 @@ class Bot:
         side = rec.get("side")
         if "entry" in rec and stale_stop(side, rec["entry"], rec["sl"]):
             return {**rec, "executed": False, "why": "stale stop: refused before the broker"}
-        quote_side = "ask" if side == "BUY" else "bid"
+        # The stop must be on the wrong side of the quote that CLOSES the position: a BUY is closed at the bid, a SELL at
+        # the ask (order_guard.crossed_market, approved two-case rule).
         tick_fn = getattr(self.adapter, "tick", None)
         if callable(tick_fn) and rec.get("symbol") is not None:
             q = await _maybe_await(tick_fn(rec["symbol"]))
-            if stale_stop(side, q.get(quote_side) if isinstance(q, dict) else None, rec["sl"]):
+            qd = q if isinstance(q, dict) else {}
+            if crossed_market(side, rec["sl"], qd.get("bid"), qd.get("ask")):
                 return {**rec, "executed": False, "why": "stale stop vs the quote: refused before the broker"}
         if self.dry_run:
             return {**rec, "executed": False, "why": "dry run"}
@@ -249,10 +251,25 @@ class Bot:
         if g is None or g.closed or g.open_lots <= 0:
             return None
         reason = g.intrabar_exit(high=high, low=low) or g.on_closed_bar(
-            high=high, close=close, atr=atr, stop_close=stop_close, stop_bar=stop_bar)
+            high=high, close=close, atr=atr, stop_close=stop_close, stop_bar=stop_bar, low=low)
+        if reason is None and (g.be_armed or g.trail is not None):
+            # Approved (Step 3): a moved stop that has already crossed the market closes the position at market, reason SL.
+            # The effective stop is the tighter of the stop and the trail: max for a BUY, min for a SELL.
+            tick_fn = getattr(self.adapter, "tick", None)
+            if callable(tick_fn):
+                q = await _maybe_await(tick_fn(g.symbol))
+                qd = q if isinstance(q, dict) else {}
+                if g.trail is None:
+                    eff = g.stop
+                elif g.side == "SELL":
+                    eff = min(g.stop, g.trail)
+                else:
+                    eff = max(g.stop, g.trail)
+                if moved_stop_action(g.side, eff, qd.get("bid"), qd.get("ask")) == "SL":
+                    reason = g._close_all("SL")       # same bookkeeping as the group's own exits (reopened on a failed close)
         if reason is None:
             return None
-        side = 1
+        side = -1 if g.side == "SELL" else 1      # the POSITION side the adapter closes: 1 = BUY, -1 = SELL
         failed = []
         for child in list(g.children):
             try:

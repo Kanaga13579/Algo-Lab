@@ -5,6 +5,9 @@ import hashlib
 import json
 
 from algolab.backtest.validate import SEQ_TYPES
+
+# The pin is the BUY reference (Step 4): the five SELL types have their own tests and must not change this digest.
+BUY_SEQ_TYPES = ("seq_engulfing", "seq_engulfing_fail", "seq_ocl", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom")
 from algolab.framework.e2e import run_e2e
 from algolab.profile import ROOT
 
@@ -25,7 +28,7 @@ def test_fixed_seed_replay_output_is_unchanged():
         s["params"]["htf"], s["params"]["mtf"], s["params"]["ltf"] = "H1", "M15", "M5"
     cfg["timeframe"] = "M5"
     rep = run_e2e(["EURUSD", "USDJPY"], bars=1200, seed=7, data_dir=None, prop_enabled=False,
-                  strategy_types=tuple(SEQ_TYPES), framework_cfg=cfg)
+                  strategy_types=BUY_SEQ_TYPES, framework_cfg=cfg)
     # Plan rev 2 added event counts, the gate funnel and per-trade planned risk / R. They are reporting only, so they are left out of
     # the pin: the digest still guards every decision (orders, fills, exits, P&L, checks).
     body = {k: v for k, v in rep.items() if k not in ("data", "event_counts", "funnel", "attribution",

@@ -8,7 +8,9 @@ from algolab.backtest import validate as V
 from algolab.framework.e2e import run_e2e
 
 REPO = Path(__file__).resolve().parents[1]
-SEQ = ("seq_engulfing", "seq_engulfing_fail", "seq_ocl", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom")
+SEQ = ("seq_engulfing", "seq_engulfing_fail", "seq_ocl", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom",
+       # Step 4: the five SELL-only types (disabled in config; the SELL cycle is not mirrored yet)
+       "seq_engulfing_sell", "seq_ocl_sell", "seq_engulfing_fail_sell", "seq_ocl_buy_fail_top", "seq_ocl_buy_fail_bottom")
 
 
 def test_the_replay_gate_accepts_every_seq_type_and_nothing_else_new():

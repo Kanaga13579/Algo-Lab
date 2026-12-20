@@ -31,3 +31,36 @@ def stop_levels(htf_low: float | None, atr_value: float | None, sl_mult: float, 
     sl = float(htf_low) - sl_mult * atr_value
     return sl, sl - broker_mult * atr_value
 
+
+
+# ---- SELL mirror (plan rev 2, D1, D-B): explicit formulas, no sign flips. A buffer is + buffer% * |price| for SELL.
+# BUY formulas above are unchanged; the side defaults to BUY so existing callers keep their numbers.
+
+def stop_levels_side(side: str, htf_level: float | None, atr_value: float | None, sl_mult: float, broker_mult: float):
+    """BUY: sl = htf_low - sl_mult*ATR, broker = sl - broker_mult*ATR. SELL: the same with the HTF high, going up."""
+    if side == "SELL":
+        if htf_level is None or atr_value is None or not math.isfinite(atr_value) or atr_value <= 0:
+            return None
+        if not (math.isfinite(sl_mult) and math.isfinite(broker_mult)) or sl_mult < 0 or broker_mult < 0:
+            return None
+        sl = float(htf_level) + sl_mult * atr_value
+        return sl, sl + broker_mult * atr_value
+    return stop_levels(htf_level, atr_value, sl_mult, broker_mult)
+
+
+def sizing_stop_side(side: str, entry: float, htf_level: float | None, atr_value: float | None, atr_mult: float = 1.0,
+                     buffer_pct: float = 0.05) -> float | None:
+    """BUY: max(atr_mult*ATR, (entry - HTF L) + buffer). SELL: max(atr_mult*ATR, (HTF H - entry) + buffer*|entry|)."""
+    if side == "SELL":
+        if htf_level is None or atr_value is None or not math.isfinite(atr_value) or atr_value <= 0:
+            return None
+        htf_stop = (float(htf_level) - entry) + buffer_pct / 100.0 * abs(entry)
+        return max(atr_mult * atr_value, htf_stop)
+    return sizing_stop(entry, htf_level, atr_value, atr_mult, buffer_pct)
+
+
+def broker_stop_side(side: str, entry: float, htf_level: float, buffer_pct: float = 0.05) -> float:
+    """BUY: htf_low - buffer. SELL: htf_high + buffer*|entry| (beyond the high, on the losing side)."""
+    if side == "SELL":
+        return htf_level + buffer_pct / 100.0 * abs(entry)
+    return broker_stop(entry, htf_level, buffer_pct)

@@ -56,6 +56,7 @@ class LadderBook:
     htf_low: float
     loss_ceiling: float = 0.005      # 0.5 % of equity per HTF cycle (personal config per_cycle_loss_ceiling_pct)
     per_order_cap: float = 0.004     # 0.4 % of equity (personal config per_order_max_loss_pct)
+    side: str = "BUY"                # plan rev 2: a SELL book refuses an entry at or above htf_low (the HTF high)
     carry: float = 0.0
     htf_planned: float = 0.0
     orders: List[Order] = field(default_factory=list)
@@ -77,8 +78,8 @@ class LadderBook:
         next OCL (Algo-Pro rules 11.9 #26). A refusal changes nothing, carry included."""
         if fraction is None or fraction <= 0:
             return None, "no_budget"
-        if price <= self.htf_low:
-            return None, "price_at_or_below_htf_low"
+        if (price >= self.htf_low) if self.side == "SELL" else (price <= self.htf_low):
+            return None, "price_at_or_below_htf_low" if self.side == "BUY" else "price_at_or_above_htf_high"
         if sizing_stop is None or not math.isfinite(float(sizing_stop)) or float(sizing_stop) <= 0:
             return None, "invalid sizing inputs"
         if buffer_room is None:

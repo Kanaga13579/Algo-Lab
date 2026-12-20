@@ -130,7 +130,7 @@ def ocl_rrg(df: pd.DataFrame, last: int, ltf: bool = False) -> Optional[dict]:
         return _ocl_rrg_raw(df, last, ltf)
     o, _, _, c = _arrays(df)
     lo = max(0, last - 4)
-    key = ("ocl", bool(ltf), min(last, 4), o[lo: last + 1].tobytes(), c[lo: last + 1].tobytes())
+    key = ("ocl", "BUY", bool(ltf), min(last, 4), o[lo: last + 1].tobytes(), c[lo: last + 1].tobytes())   # L3: side in the key
     hit = _MEMO.get(key, _MISS)
     if hit is _MISS:
         got = _ocl_rrg_raw(df, last, ltf)
@@ -150,7 +150,7 @@ def swing_pattern(df: pd.DataFrame, i: int) -> Optional[tuple]:
         return _swing_pattern_raw(df, i)
     o, h, l, c = _arrays(df)
     lo, hi = max(0, i - 4), i + 4
-    key = ("swing", min(i, 4), o[lo:hi].tobytes(), h[lo:hi].tobytes(), l[lo:hi].tobytes(), c[lo:hi].tobytes())
+    key = ("swing", "BUY", min(i, 4), o[lo:hi].tobytes(), h[lo:hi].tobytes(), l[lo:hi].tobytes(), c[lo:hi].tobytes())
     hit = _MEMO.get(key, _MISS)
     if hit is _MISS:
         got = _swing_pattern_raw(df, i)
@@ -316,3 +316,185 @@ def swing_low_sweep(df: pd.DataFrame, last: int, lookback: int = 20) -> Optional
 def is_fresh_touch(touch_index: int, last_index: int) -> bool:
     """A trigger counts only when the touch is on the newest closed bar (an older touch is stale)."""
     return touch_index == last_index
+
+
+# ============================================================================================================
+# SELL mirror of the BUY pattern functions (plan rev 2, P3). Each one is the BUY function with every candle role
+# flipped (green where BUY has red, close below where BUY has above, high where BUY has low, max where BUY has min).
+# A level keeps the field it uses for BUY (open stays open). Tests: tests/test_sell_patterns.py reflect each frame
+# (x -> K - x) and compare with the BUY function from this file on the reflected frame. No memo for these yet.
+# ============================================================================================================
+
+def is_green_red_engulf(df: pd.DataFrame, i: int) -> bool:
+    """SELL mirror of is_red_green_engulf: bar i-1 green, bar i red, both bodies over 50 %, bar i closes below the low
+    of bar i-1."""
+    if i < 1 or i >= len(df):
+        return False
+    o, h, l, c = _arrays(df)
+    return bool(c[i - 1] > o[i - 1] and c[i] < o[i]
+                and _body_over_half(o, h, l, c, i - 1) and _body_over_half(o, h, l, c, i)
+                and c[i] < l[i - 1])
+
+
+def _ocl_rrg_sell_raw(df: pd.DataFrame, last: int, ltf: bool = False) -> Optional[dict]:
+    """SELL mirror of _ocl_rrg_raw: green, green, red breaking DOWN below the open of the middle candle.
+    Key level is the same field as BUY (open of the middle candle, or close of C3 for the 4-candle break).
+    Conservative = highest body top of the pattern (the mirror of BUY's lowest body bottom)."""
+    if last < 2 or last >= len(df):
+        return None
+    o, _, _, c = _arrays(df)
+
+    def is_ggr(a: int) -> bool:
+        return bool(c[a] > o[a] and c[a + 1] > o[a + 1] and c[a + 2] < o[a + 2])
+
+    def conservative(a: int, n: int) -> float:
+        return float(max(max(o[k], c[k]) for k in range(a, a + n)))
+
+    a = last - 2
+    if a >= 0 and is_ggr(a) and c[last] < o[a + 1]:
+        return {"break": "3-candle", "key_level": float(o[a + 1]),
+                "conservative": conservative(a, 3), "trigger_index": last}
+    a = last - 3
+    if a >= 0 and is_ggr(a) and not (c[a + 2] < o[a + 1]) and c[last] < o[a + 1]:
+        return {"break": "4-candle", "key_level": float(c[a + 2]),
+                "conservative": conservative(a, 3), "trigger_index": last}
+    a = last - 4
+    if ltf and a >= 0 and is_ggr(a) and not (c[a + 2] < o[a + 1]) and not (c[a + 3] < o[a + 1]) \
+            and c[last] < o[a + 1]:
+        return {"break": "5-candle", "key_level": float(c[a + 3]),
+                "conservative": conservative(a, 4), "trigger_index": last}
+    return None
+
+
+def ocl_rrg_sell(df: pd.DataFrame, last: int, ltf: bool = False) -> Optional[dict]:
+    return _ocl_rrg_sell_raw(df, last, ltf)
+
+
+def _swing_pattern_sell_raw(df: pd.DataFrame, i: int) -> Optional[tuple]:
+    """SELL mirror of _swing_pattern_raw: a break candle containing candle i. Level = the HIGH of candle i for an
+    engulfing, and the highest high of C1..trigger for an OCL. A sweep (a high above the level) counts after completion."""
+    n = len(df)
+    if i < 0 or i >= n:
+        return None
+    _, high, _, _ = _arrays(df)
+    for a in (i - 1, i):
+        if a >= 0 and a + 1 < n and is_green_red_engulf(df, a + 1):
+            return a + 1, float(high[i])
+    for j in range(i, min(i + 4, n)):
+        ocl = _ocl_rrg_sell_raw(df, j)
+        if ocl is None:
+            continue
+        c1 = j - _C1_OFFSET[ocl["break"]]
+        if c1 < 0 or c1 > i:
+            continue
+        return j, float(max(high[c1: j + 1]))
+    return None
+
+
+def engulf_ltf_sell(df: pd.DataFrame, last: int) -> Optional[dict]:
+    """SELL mirror of engulf_ltf: candles last-1 (green) and last (red). Key = open of the green candle (the bottom of
+    its body). Conservative = highest body top of the two candles (the mirror of the lowest body bottom)."""
+    if last < 1 or last >= len(df) or not is_green_red_engulf(df, last):
+        return None
+    o, _, _, c = _arrays(df)
+    a = last - 1
+    return {"break": "engulf", "key_level": float(o[a]),
+            "conservative": float(max(o[a], c[a], o[last], c[last])),
+            "trigger_index": last, "start": a, "pattern_len": 2}
+
+
+def _buy_break_shape_sell(df: pd.DataFrame, last: int) -> bool:
+    """SELL mirror of _sell_break_shape (owner rule 2026-12-16). C1 red, C2 red, C3 green, and C3 closes above the
+    open of C2. A bullish shape: it is the shape a SELL-side fail trades against."""
+    if last < 2 or last >= len(df):
+        return False
+    o, _, _, c = _arrays(df)
+    a, b = last - 2, last - 1
+    return bool(c[a] < o[a] and c[b] < o[b] and c[last] > o[last] and c[last] > o[b])
+
+
+def ocl_fail_top_sell(df: pd.DataFrame, last: int) -> Optional[dict]:
+    """SELL mirror of ocl_fail_top. Shape: C1 red, C2 red, C3 green, C3 closes above C2's open. Bodies: C2 and C3 over
+    50 %. Level = the LOWEST body bottom of C2 to C3 (mirror of the highest body top). Confirm = the same level.
+    Conservative = open of C2 (same field as BUY)."""
+    if not _buy_break_shape_sell(df, last):
+        return None
+    o, h, l, c = _arrays(df)
+    a = last - 1
+    if not (_body_over_half(o, h, l, c, a) and _body_over_half(o, h, l, c, last)):
+        return None
+    level = float(min(min(o[a], c[a]), min(o[last], c[last])))
+    return {"break": "3-candle", "key_level": level, "level": level, "confirm": level,
+            "conservative": float(o[a]), "trigger_index": last, "start": last - 2, "pattern_len": 3}
+
+
+def ocl_fail_bottom_sell_level(df: pd.DataFrame, last: int) -> Optional[dict]:
+    """SELL mirror of ocl_fail_bottom_level. Same shape as the top kind. Bodies: C2 and C3 over 50 %. Level = the
+    HIGHEST body top from C1 to the break candle (mirror of the lowest body bottom). Conservative = the same level.
+    Confirm = the lowest body bottom of C2 to C3 (mirror of the highest body top)."""
+    if not _buy_break_shape_sell(df, last):
+        return None
+    o, h, l, c = _arrays(df)
+    if not all(_body_over_half(o, h, l, c, k) for k in (last - 1, last)):
+        return None
+    a = last - 2
+    level = float(max(max(o[k], c[k]) for k in range(a, last + 1)))
+    a2 = last - 1
+    confirm = float(min(min(o[a2], c[a2]), min(o[last], c[last])))
+    return {"break": "3-candle", "key_level": level, "level": level, "confirm": confirm,
+            "conservative": level, "trigger_index": last, "start": last - 2, "pattern_len": 3}
+
+
+def fail_touch_from_sell(df: pd.DataFrame, end: int, start: int, threshold: Optional[float] = None) -> Optional[int]:
+    """SELL mirror of fail_touch_from (owner rule, D-A option 1). The first close after `end` BELOW the threshold must
+    be a RED candle with a body over 50 %: that is the confirm, and touches count from the next bar. Any other first
+    close voids the pattern (None). Before any close below the threshold: pending, returns len(df) + 1.
+    Default threshold: the pattern's lowest low (mirror of the highest high)."""
+    o, h, l, c = _arrays(df)
+    if threshold is None:
+        threshold = float(min(l[start: end + 1]))
+    for k in range(end + 1, len(df)):
+        if c[k] < threshold:
+            if c[k] < o[k] and _body_over_half(o, h, l, c, k):
+                return k + 1
+            return None
+    return len(df) + 1
+
+
+def ltf_patterns_sell(df: pd.DataFrame, last: int, confirm_scan: bool = True) -> list:
+    """SELL mirror of ltf_patterns: every LTF candidate that completes on bar `last`: OCL 3/4/5-candle, engulfing, and the
+    two fail kinds, each with touch_from. confirm_scan=False returns the fail kinds pending, as ltf_patterns does."""
+    out = []
+    ocl = ocl_rrg_sell(df, last, ltf=True)
+    if ocl is not None:
+        out.append({**_with_span(ocl, last), "touch_from": last + 1})
+    eng = engulf_ltf_sell(df, last)
+    if eng is not None:
+        out.append({**eng, "touch_from": last + 1})
+    for fail in (ocl_fail_top_sell(df, last), ocl_fail_bottom_sell_level(df, last)):
+        if fail is None:
+            continue
+        if not confirm_scan:
+            out.append({**fail, "key_level": fail["level"], "touch_from": None, "confirm_pending": True})
+            continue
+        touch_from = fail_touch_from_sell(df, end=last, start=fail["start"], threshold=fail["confirm"])
+        if touch_from is not None:
+            out.append({**fail, "key_level": fail["level"], "touch_from": touch_from})
+    return out
+
+
+def swing_high_sweep_sell(df: pd.DataFrame, last: int, lookback: int = 20) -> Optional[dict]:
+    """SELL mirror of swing_low_sweep: a later closed bar, after the break candle has closed, whose HIGH goes above the
+    swing high. Newest swing first. Returns {"swing_index", "swing_high", "sweep_index"} or None."""
+    if last < 2 or last >= len(df):
+        return None
+    _, high, _, _ = _arrays(df)
+    for i in range(last - 1, max(1, last - lookback) - 1, -1):
+        got = _swing_pattern_sell_raw(df, i)
+        if got is None or got[0] > last:
+            continue
+        completion, level = got
+        for k in range(max(i + 1, completion + 1), last + 1):
+            if high[k] > level:
+                return {"swing_index": i, "swing_high": float(level), "sweep_index": k}
+    return None

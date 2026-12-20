@@ -18,7 +18,8 @@ from algolab.framework.strategies.ladder import tree as T
 from algolab.framework.strategies.ladder.book import LadderBook, LotSpec, Order
 from algolab.framework.strategies.seq import cycle as C
 from algolab.framework.strategies.seq import funnel as F
-from algolab.framework.strategies.seq.stops import sizing_stop, stop_levels
+from algolab.framework.strategies.seq.stops import sizing_stop, stop_levels, stop_levels_side
+from algolab.framework.strategies.seq.sequence import side_of
 
 TOUCH_EVENT = {"aggressive": "ltf_agg_touch", "conservative": "ltf_cons_touch"}
 TIERS = ("aggressive", "conservative")
@@ -175,12 +176,13 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
     # Audit 2026-12-12: orders are offered on the newest closed bar and on up to catch_up_bars-1 earlier bars, so a
     # cycle that runs late (or a transient refusal) does not lose the setup. An older touch is offered only while the
     # newest close is still within catch_up_max_atr ATR above its level (a BUY); otherwise the move has already gone.
+    side = side_of(kind)                                  # plan rev 2 (Step 4b): the SELL order mirrors the BUY one
     span = max(1, min(int(catch_up_bars), len(ltf)))
     earliest = ltf.index[-span]
     last_close = float(ltf["close"].iloc[-1])
     newest_atr = atr_by_time.get(newest) if atr_by_time is not None else None
     book = LadderBook(equity=float(equity), htf_low=ev.cycles[0].htf_low, loss_ceiling=loss_ceiling,
-                      per_order_cap=per_order_cap)
+                      per_order_cap=per_order_cap, side=side)
     fresh: List[Order] = []
     trigger = False                                       # a touch on the newest closed LTF bar
     for cycle in ev.cycles:
@@ -213,12 +215,13 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                 continue
             # owner, 2026-12-12: the stop buffer is the HTF ATR, read at the bar of this HTF OCL (its key touch)
             atr_htf = htf_atr_by_time.get(cycle.htf_key_time) if htf_atr_by_time is not None else None
-            levels = stop_levels(float(cycle.htf_low), atr_htf, sl_atr_mult, broker_atr_mult)
+            levels = stop_levels_side(side, float(cycle.htf_low), atr_htf, sl_atr_mult, broker_atr_mult)
             if levels is None:                            # no ATR (or a bad input): no order (fail closed)
                 if on_newest:
                     F.block("no_atr_for_stop")
                 continue
-            stop = float(price) - levels[1]               # the distance to the broker level: sized and placed alike
+            # the distance to the broker level, sized and placed alike: below the entry for a BUY, above it for a SELL
+            stop = (levels[1] - float(price)) if side == "SELL" else (float(price) - levels[1])
             if stop <= 0:
                 if on_newest:
                     F.block("broker_level_above_entry")
@@ -233,7 +236,9 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
             book.record_fill(order, order.lots)     # full fill assumed for the replay
             if t == newest:
                 fresh.append(order)
-            elif t >= earliest and newest_atr is not None and last_close <= float(price) + catch_up_max_atr * newest_atr:
+            elif t >= earliest and newest_atr is not None and (
+                    last_close >= float(price) - catch_up_max_atr * newest_atr if side == "SELL"
+                    else last_close <= float(price) + catch_up_max_atr * newest_atr):
                 fresh.append(order)                 # catch-up: still within reach of its level (fail closed otherwise)
     if F.active():
         _count_substages(ev.tree_events, newest)
