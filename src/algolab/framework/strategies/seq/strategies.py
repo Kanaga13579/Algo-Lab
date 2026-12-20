@@ -148,6 +148,7 @@ class SeqStrategy(MultiTimeframeStrategy):
         """One BUY per order the ladder places on the newest closed LTF bar. Empty list = nothing (fail closed).
         The broker stop is the HTF L (plan 6.5); the lots come from the ladder book."""
         census_mtf(self.kind, mtf)            # report counts only: runs before every gate (no decision changes)
+        side = Q.side_of(self.kind)           # BUY or SELL (plan rev 2, Step 4b)
         lc = self.ladder
         # Every order built here is a BUY (the orders list below hard-codes side BUY). There is no SELL path, so no
         # SELL order can come out of this function for any kind.
@@ -161,7 +162,7 @@ class SeqStrategy(MultiTimeframeStrategy):
         if cons_t is not None and cons_t <= ltf.index[-1]:
             F.hit("mtf_conservative_touch")           # the MTF conservative level touched (before HTF/HM gates)
             F.unique_hit("mtf_conservative_touch", got[0])
-        if self.hm_gate and not self.hm_confirms("BUY", mtf):   # Hilega-Milega gate (MTF only), when switched on
+        if self.hm_gate and not self.hm_confirms(side, mtf):   # Hilega-Milega gate (MTF only), when switched on
             F.block("hm_not_confirmed")
             return []
         F.hit("mtf_hm_ok")
@@ -181,8 +182,8 @@ class SeqStrategy(MultiTimeframeStrategy):
         # Fail closed (2026-12-18): an order whose stop is not below its entry is never built.
         kept = []
         for o in orders:
-            sl_level = (o.price - o.stop) if o.stop else None
-            if stale_stop("BUY", o.price, sl_level):
+            sl_level = (o.price - o.stop if side == "BUY" else o.price + o.stop) if o.stop else None
+            if stale_stop(side, o.price, sl_level):
                 F.block("stale_stop")
                 continue
             kept.append(o)
@@ -190,8 +191,8 @@ class SeqStrategy(MultiTimeframeStrategy):
         F.hit("orders_emitted", len(orders))
         for o in orders:
             F.unique_hit("orders_emitted", f"{o.ocl_id}|{o.price}")
-        return [{"side": "BUY", "entry": o.price, "lots": o.lots,
-                 "sl": (o.price - o.stop) if o.stop else None, "tp": 0.0,
+        return [{"side": side, "entry": o.price, "lots": o.lots,
+                 "sl": (o.price - o.stop if side == "BUY" else o.price + o.stop) if o.stop else None, "tp": 0.0,
                  "htf_low": o.htf_low, "sizing_stop": o.stop, "atr": atr_by_time.get(ltf.index[-1]),
                  "trigger_time": str(ltf.index[-1]), "pattern": self.kind, "ocl_id": o.ocl_id, "ladder": True,
                  "atr_period": self.atr_period, "tier": o.tier, "htf": self.htf,
@@ -265,4 +266,32 @@ class SeqOclSellFailBottom(SeqStrategy):
     kind = "ocl_bottom"
 
 
-STRATEGY = [SeqEngulfing, SeqEngulfingFail, SeqOcl, SeqOclSellFailTop, SeqOclSellFailBottom]
+class SeqEngulfingSell(SeqStrategy):
+    name = "seq_engulfing_sell"
+    kind = "egpattern_open_sell"
+
+
+class SeqOclSell(SeqStrategy):
+    name = "seq_ocl_sell"
+    kind = "ocl_key_sell"
+
+
+class SeqEngulfingFailSell(SeqStrategy):
+    name = "seq_engulfing_fail_sell"
+    kind = "egpattern_body_sell"
+
+
+class SeqOclBuyFailTop(SeqStrategy):
+    name = "seq_ocl_buy_fail_top"
+    kind = "ocl_top_sell"
+
+
+class SeqOclBuyFailBottom(SeqStrategy):
+    name = "seq_ocl_buy_fail_bottom"
+    kind = "ocl_bottom_sell"
+
+
+# BUY types first, then the five SELL-only types (plan rev 2, Step 4). All five SELL types are disabled in
+# config/framework.json until the SELL cycle is mirrored and validated.
+STRATEGY = [SeqEngulfing, SeqEngulfingFail, SeqOcl, SeqOclSellFailTop, SeqOclSellFailBottom,
+            SeqEngulfingSell, SeqOclSell, SeqEngulfingFailSell, SeqOclBuyFailTop, SeqOclBuyFailBottom]

@@ -27,10 +27,11 @@ from algolab.framework import e2e
 from algolab.framework.strategies.seq import funnel as F
 from algolab.framework.timeframe import TimeFrame
 
-SEQ_TYPES = ("seq_engulfing", "seq_engulfing_fail", "seq_ocl", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom")
-# The FAIL kinds place nothing until a SELL path is written and validated (plan rev 3). They stay selectable with
-# --strategies, but the default run skips them, so no replay time is spent on them.
-NO_ORDER_TYPES = ("seq_engulfing_fail", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom")
+SEQ_TYPES = ("seq_engulfing", "seq_engulfing_fail", "seq_ocl", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom",
+             "seq_engulfing_sell", "seq_ocl_sell", "seq_engulfing_fail_sell", "seq_ocl_buy_fail_top", "seq_ocl_buy_fail_bottom")
+# All ten seq types (5 BUY + 5 SELL) are in the default run (owner decision, Step 4b complete). The SELL types stay
+# disabled in config/framework.json until the P6 and P7 review.
+NO_ORDER_TYPES = ()
 DEFAULT_TYPES = tuple(t for t in SEQ_TYPES if t not in NO_ORDER_TYPES)
 TF_NAMES = ("M1", "M5", "M15", "M30", "H1", "H4")
 RESULTS_FILE = "seq_select_results.json"

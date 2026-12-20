@@ -263,6 +263,6 @@ def test_scan_memo_returns_results_only_for_equal_content():
 
 def test_seq_select_default_skips_no_order_kinds():
     from algolab.framework import seq_select as S
-    assert set(S.NO_ORDER_TYPES) == {"seq_engulfing_fail", "seq_ocl_sell_fail_top", "seq_ocl_sell_fail_bottom"}
+    assert set(S.NO_ORDER_TYPES) == set()
     assert not (set(S.DEFAULT_TYPES) & set(S.NO_ORDER_TYPES))
     assert set(S.DEFAULT_TYPES) | set(S.NO_ORDER_TYPES) == set(S.SEQ_TYPES)

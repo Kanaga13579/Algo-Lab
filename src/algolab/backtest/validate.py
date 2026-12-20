@@ -26,7 +26,7 @@ REPORT = ROOT / "reports" / "validation.json"
 # The five plan 6.3 sequence strategies. They replay through the same run_framework path live uses (groups,
 # ladder, prop checks), so the replay tests them as they will trade (plan 6.14).
 SEQ_TYPES: tuple[str, ...] = ("seq_engulfing", "seq_engulfing_fail", "seq_ocl", "seq_ocl_sell_fail_top",
-                              "seq_ocl_sell_fail_bottom")
+                              "seq_ocl_sell_fail_bottom", "seq_engulfing_sell", "seq_ocl_sell", "seq_engulfing_fail_sell", "seq_ocl_buy_fail_top", "seq_ocl_buy_fail_bottom")
 REPLAY_TYPES: tuple[str, ...] = ("discovered",) + SEQ_TYPES   # strategy types the replay can test
 FRAMEWORK_CONFIG = ROOT / "config" / "framework.json"
 REPLAY_DEFAULTS = {"framework_min_trades": 30, "framework_min_profit_factor": 1.2,

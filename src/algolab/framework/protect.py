@@ -99,9 +99,7 @@ class Trade:
             self.stop = max(self.stop, self.be_floor)
         self.best_close = max(self.best_close, close)
         if p.atr_trail_enabled and atr is not None and atr > 0:
-            candidate = self.best_close - p.atr_multiplier * atr
-            if self.best_close > 0:                      # a real price cannot trail below zero
-                candidate = max(candidate, 0.0)
+            candidate = self.best_close - p.atr_multiplier * atr     # D-E: no clamp (htf_sl > 0 keeps the result)
             new_trail = max(candidate, self.stop, self.htf_sl)
             if self.trail is None or new_trail > self.trail:
                 self.trail = new_trail
