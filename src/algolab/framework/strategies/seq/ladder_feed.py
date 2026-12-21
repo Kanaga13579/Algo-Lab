@@ -111,6 +111,86 @@ def attribution(d, ocl_id: str, touch: str) -> dict:
             "tier": tier}
 
 
+def _count_lifecycle(cycles) -> None:
+    """Lifetime counts for the funnel, per parent (owner, 2026-12-19). A level is counted once per parent for the whole
+    life of that parent, not once per bar it stays live:
+      life_1_mtf_setup : each MTF setup (one touch, live until it is invalidated)
+      life_2_htf_ocl   : each HTF OCL bound to an MTF setup (capacity: 3 aggressive + 2 conservative per MTF setup)
+      life_3_ltf_ocl   : each LTF OCL touch (aggressive or conservative) under an HTF OCL (capacity: 3 + 2 per HTF OCL)
+    Orders are counted once per order key in life_4_order_offered (see _count_lifecycle_orders)."""
+    # The MTF id is "mtf|touch|end" and `end` is a position in the current window, so it changes as the window moves.
+    # The lifetime key is built from the stable parts only: the touch time (MTF) and the key time (HTF). LTF ids are
+    # already absolute ("<bar time>|<break>").
+    for cyc in cycles:
+        if cyc.mtf_id is None:
+            continue
+        mtf_key = str(cyc.mtf_id).split("|")[1]
+        F.unique_hit("life_1_mtf_setup", mtf_key)
+        if cyc.htf_id is None:
+            continue
+        htf_key = f"{mtf_key}|{str(cyc.htf_id).split('|')[-1]}"
+        F.unique_hit("life_2_htf_ocl", htf_key)
+        for e in cyc.events:
+            if e[0] in ("aggressive", "conservative"):
+                F.unique_hit("life_3_ltf_ocl", f"{htf_key}|{e[1]}|{e[0]}")
+
+
+def _count_slot_lifetimes(plan: list, cycles) -> None:
+    """Slot-level lifetime counts (owner, 2026-12-19). Each slot is counted once per HTF OCL, or per LTF OCL, for its life.
+      life_slot_mtf_<stage>_<slot> : an HTF OCL bound to slot <slot> of its MTF setup (3 aggressive + 2 conservative)
+      life_slot_ltf_<stage>_<slot> : an LTF OCL that went live in slot <slot> of its HTF OCL (3 aggressive + 2 conservative).
+        The stage and slot come from the HTF context the planner drew when the LTF OCL went live.
+    Refused decisions are not counted. Keys use the same stable parts as _count_lifecycle."""
+    ltf_to_htf = {}
+    cycle_htf = set()
+    for cyc in cycles:
+        if cyc.mtf_id is None or cyc.htf_id is None:
+            continue
+        mtf_key = str(cyc.mtf_id).split("|")[1]
+        htf_key = f"{mtf_key}|{str(cyc.htf_id).split('|')[-1]}"
+        cycle_htf.add(htf_key)
+        for e in cyc.events:
+            if e[0] in ("aggressive", "conservative"):
+                ltf_to_htf[str(e[1])] = htf_key
+    # HTF OCL cycles that the planner decided on, and the reason when it refused the MTF-slot binding.
+    planned_htf = set()
+    for d in plan:
+        if d.level == "mtf" and d.event and d.event[0] == "htf_ocl":
+            htf_id = str(d.event[1])
+            planned_htf.add(f"{htf_id.split('|')[1]}|{htf_id.split('|')[-1]}")
+            if d.refused is not None:
+                reason = "".join(ch if ch.isalnum() else "_" for ch in str(d.refused))[:40]
+                F.unique_hit(f"life_htf_refused_{reason}", f"{htf_id.split('|')[1]}|{htf_id.split('|')[-1]}")
+    for htf_key in cycle_htf - planned_htf:
+        F.unique_hit("life_htf_no_plan_decision", htf_key)
+    for d in plan:
+        if d.refused is not None:
+            continue
+        if d.level == "mtf" and d.event and d.event[0] == "htf_ocl" and d.slot is not None:
+            htf_id = str(d.event[1])
+            htf_key = f"{htf_id.split('|')[1]}|{htf_id.split('|')[-1]}"
+            F.unique_hit(f"life_slot_mtf_{d.stage}_{d.slot}", htf_key)
+        elif d.level == "ltf" and d.stage == "leaf_aggressive" and d.context and len(d.context) > 1 and d.context[1]:
+            stage, slot = d.context[1][0], d.context[1][1]
+            htf_key = ltf_to_htf.get(str(d.event[1]))
+            if htf_key is not None and slot is not None:
+                F.unique_hit(f"life_slot_ltf_{stage}_{slot}", f"{htf_key}|{d.event[1]}")
+        # LTF trigger leaves (accepted allocations), counted once per LTF OCL and leaf kind, in the LTF slot that
+        # leaf sits in. The aggressive leaf is the aggressive touch; the conservative leaf is the conservative touch.
+        if d.level == "ltf" and d.stage in ("leaf_aggressive", "leaf_conservative") and d.context and len(d.context) > 1 \
+                and d.context[1]:
+            stage, slot = d.context[1][0], d.context[1][1]
+            htf_key = ltf_to_htf.get(str(d.event[1]))
+            leaf = d.stage.replace("leaf_", "")
+            if htf_key is not None and slot is not None:
+                F.unique_hit(f"life_trig_{leaf}_{stage}_{slot}", f"{htf_key}|{d.event[1]}")
+
+
+def _count_lifecycle_orders(orders) -> None:
+    for o in orders:
+        F.unique_hit("life_4_order_offered", f"{o.ocl_id}|{o.price:.6f}")
+
+
 def _count_level_slots(plan: list, newest) -> None:
     """Counts, on the newest bar, every LTF touch that was allocated, by the MTF, HTF and LTF level it belongs to
     (plan rev 3). Aggressive and conservative touches both count. Each distinct LTF OCL and touch kind counts once.
@@ -245,6 +325,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
         _count_plan_slots(plan, newest)
         _count_ocl_ordinals(plan, newest)           # owner-pinned ordinal counter (tests/test_seq_funnel.py)
         _count_level_slots(plan, newest)            # plan rev 3: every level, both touch kinds
+        _count_lifecycle(ev.cycles)                 # lifetime counts: each parent counted once (see below)
+        _count_slot_lifetimes(plan, ev.cycles)      # slot-level lifetime counts
     if trigger:
         F.hit("ltf_trigger_ok")
     else:
@@ -253,6 +335,8 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
         F.hit("risk_rr_ok")
         for o in fresh:
             F.unique_hit("risk_rr_ok", f"{o.ocl_id}|{o.price}")
+    if F.active():
+        _count_lifecycle_orders(fresh)
     return fresh
 
 
