@@ -32,6 +32,15 @@ from algolab.ops import alerts, state as ops_state
 from algolab.profile import ROOT
 
 log = logging.getLogger("algolab.e2e")
+DEFAULT_BALANCE = 100000.0
+
+
+def initial_balance() -> float:
+    """Replay starting balance: costs.initial_balance in config/backtest.json (fallback DEFAULT_BALANCE)."""
+    costs = json.loads((ROOT / "config" / "backtest.json").read_text())["costs"]
+    return float(costs.get("initial_balance") or DEFAULT_BALANCE)
+
+
 def cost_model(symbols: list[str]) -> tuple[dict[str, float], float]:
     """Spreads (price units) and commission per lot from config/backtest.json, the same costs the legacy backtest
     uses (audit M1). The configured spread is for 4-decimal pairs; JPY pairs are scaled by 100 (pip 0.01)."""
@@ -223,13 +232,15 @@ CONTRACT_SIZE = 100000.0
 
 
 def run_e2e(symbols: list[str], bars: int = 3000, seed: int = 7, data_dir: Path | None = None,
-            prop_enabled: bool = True, balance: float = 10000.0,
+            prop_enabled: bool = True, balance: float | None = None,
             out_dir: Path | None = None, prop_override: dict | None = None,
             warmup: int = 130, strategy_types: tuple[str, ...] = (),
             keep_fraction: float = 1.0, framework_cfg: dict | None = None,
             strategy_params: dict[str, dict] | None = None,
             prebuilt: WindowData | None = None,
             strategy_indexes: tuple[int, ...] | None = None) -> dict:
+    if balance is None:
+        balance = initial_balance()
     base = framework_cfg if framework_cfg is not None else json.loads(
         (ROOT / "config" / "framework.json").read_text())
     # strategy_types is the explicit list to replay (validation passes only the strategies it enabled).

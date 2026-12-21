@@ -2,6 +2,12 @@
   "enabled": false,
   "reason": "Framework OFF (2026-12-16): no validation report exists in this clone (reports/ and data/ are git-ignored). Turn on only after algolab validate passes on real MT5 history. DRY_RUN stays true. Prop rules are in config/prop.json and are separately enabled.",
   "timeframe": "M1",
+  "symbols": [
+    {"symbol": "EURUSD", "enabled": true},
+    {"symbol": "GBPUSD", "enabled": true},
+    {"symbol": "AUDUSD", "enabled": true},
+    {"symbol": "USDJPY", "enabled": true}
+  ],
   "cycle_interval_minutes": 1,
   "max_open": 3,
   "risk_per_trade": 0.005,
@@ -17,7 +23,6 @@
   "strategies": [
     {
       "type": "seq_engulfing",
-      "symbol": "GBPUSD",
       "enabled": true,
       "params": {
         "htf": "M5",
@@ -103,7 +108,6 @@
     },
     {
       "type": "seq_engulfing_sell",
-      "symbol": "GBPUSD",
       "enabled": false,
       "params": {
         "htf": "M5",
@@ -138,7 +142,7 @@
     },
     {
       "type": "seq_ocl_sell",
-      "enabled": false,
+      "enabled": true,
       "params": {
         "htf": "H4",
         "mtf": "H1",

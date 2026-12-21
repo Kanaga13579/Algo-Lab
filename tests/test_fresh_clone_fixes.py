@@ -29,10 +29,10 @@ def test_framework_is_off_until_validated():
     assert fw["enabled"] is False
 
 
-def test_seq_engulfing_entry_is_keyed_to_its_symbol():
+def test_seq_engulfing_entry_trades_every_enabled_symbol():
     fw = json.loads((ROOT / "config" / "framework.json").read_text())
     entry = next(e for e in fw["strategies"] if e["type"] == "seq_engulfing")
-    assert entry.get("symbol") == "GBPUSD"
+    assert entry.get("symbol") is None      # no per-entry symbol restriction; the top-level symbols list decides
 
 
 def test_journal_cache_sees_appends_and_returns_copies(tmp_path, monkeypatch):

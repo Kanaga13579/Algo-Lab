@@ -147,9 +147,9 @@ def guard(**news):
 
 def test_an_entry_inside_a_scraper_window_is_refused_by_the_news_rule():
     g = guard()
-    g.update("2026-12-07 14:00", 10000)
+    g.update("2026-12-07 14:00", 100000)
     window = [(pd.Timestamp("2026-12-07T13:45"), pd.Timestamp("2026-12-07T14:15"))]
-    ok, why = g.check_entry("2026-12-07 14:00", 10000, 0, 0.0, symbol="EURUSD", news_windows=window)
+    ok, why = g.check_entry("2026-12-07 14:00", 100000, 0, 0.0, symbol="EURUSD", news_windows=window)
     assert not ok and "news blackout" in why
 
 
@@ -157,17 +157,17 @@ def test_stale_scraper_data_does_not_block_an_entry_by_itself(state):
     NS.write_json(NS.NEWS_STATE, {"fetched_at": "2026-12-05T00:00:00", "events": [
         {"time_utc": "2026-12-07T14:00:00", "currency": "USD", "impact": "high", "title": "x"}]})
     g = guard()
-    g.update("2026-12-07 13:00", 10000)
+    g.update("2026-12-07 13:00", 100000)
     windows, status = NS.windows_for_gate(rules(), datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc))
     assert status == "stale" and windows == []                       # 36 h old: a failure, no scraper windows
-    ok, why = g.check_entry("2026-12-07 13:00", 10000, 0, 0.0, symbol="EURUSD", news_windows=windows)
+    ok, why = g.check_entry("2026-12-07 13:00", 100000, 0, 0.0, symbol="EURUSD", news_windows=windows)
     assert ok, why                                                    # the manual list (empty) is what applies
 
 
 def test_the_manual_list_is_checked_even_when_the_scraper_is_off():
     g = guard(blackout=[{"start": "2026-12-07T13:00:00", "end": "2026-12-07T15:00:00", "name": "FOMC"}])
-    g.update("2026-12-07 14:00", 10000)
-    ok, why = g.check_entry("2026-12-07 14:00", 10000, 0, 0.0, symbol="EURUSD")
+    g.update("2026-12-07 14:00", 100000)
+    ok, why = g.check_entry("2026-12-07 14:00", 100000, 0, 0.0, symbol="EURUSD")
     assert not ok and "news blackout" in why
 
 

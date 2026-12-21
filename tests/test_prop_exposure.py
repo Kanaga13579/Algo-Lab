@@ -67,15 +67,15 @@ def test_news_blackout_window_blocks_an_entry_through_the_real_guard():
     assert guard.r is not None, guard.incomplete
     now = pd.Timestamp("2026-12-07 14:00")
     window = [(now - pd.Timedelta(minutes=5), now + pd.Timedelta(minutes=5))]
-    ok, why = guard.check_entry(now, 10_000.0, 0, 0.0, symbol="EURUSD", news_windows=window)
+    ok, why = guard.check_entry(now, 100_000.0, 0, 0.0, symbol="EURUSD", news_windows=window)
     assert not ok and "news" in why
-    ok, _ = guard.check_entry(now, 10_000.0, 0, 0.0, symbol="EURUSD", news_windows=[])
+    ok, _ = guard.check_entry(now, 100_000.0, 0, 0.0, symbol="EURUSD", news_windows=[])
     assert ok
 
 
 def test_instrument_outside_the_list_is_refused_through_the_real_guard():
     guard = guard_from_config(_complete_prop_cfg(), None)
-    ok, why = guard.check_entry(pd.Timestamp("2026-12-08 10:00"), 10_000.0, 0, 0.0, symbol="GBPUSD")
+    ok, why = guard.check_entry(pd.Timestamp("2026-12-08 10:00"), 100_000.0, 0, 0.0, symbol="GBPUSD")
     assert not ok and "allowed_instruments" in why
 
 

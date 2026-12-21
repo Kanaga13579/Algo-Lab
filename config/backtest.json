@@ -7,7 +7,7 @@
     "tp_mult": 3.0
   },
   "costs": {
-    "initial_balance": 10000.0,
+    "initial_balance": 100000.0,
     "spread": 0.00012,
     "commission_per_lot": 3.5,
     "contract_size": 100000.0,

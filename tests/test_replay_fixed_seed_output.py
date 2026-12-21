@@ -27,8 +27,10 @@ def test_fixed_seed_replay_output_is_unchanged():
     for s in cfg["strategies"]:
         s["params"]["htf"], s["params"]["mtf"], s["params"]["ltf"] = "H1", "M15", "M5"
     cfg["timeframe"] = "M5"
+    # balance is pinned at 10000: the digest was taken at that balance, and the replay's default is now the
+    # config's 100000. Changing the balance moves balance-dependent report fields, so this pin keeps the old one.
     rep = run_e2e(["EURUSD", "USDJPY"], bars=1200, seed=7, data_dir=None, prop_enabled=False,
-                  strategy_types=BUY_SEQ_TYPES, framework_cfg=cfg)
+                  strategy_types=BUY_SEQ_TYPES, framework_cfg=cfg, balance=10000.0)
     # Plan rev 2 added event counts, the gate funnel and per-trade planned risk / R. They are reporting only, so they are left out of
     # the pin: the digest still guards every decision (orders, fills, exits, P&L, checks).
     body = {k: v for k, v in rep.items() if k not in ("data", "event_counts", "funnel", "attribution",

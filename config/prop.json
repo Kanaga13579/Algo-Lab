@@ -2,7 +2,7 @@
   "enabled": true,
   "firm": "FundingPips",
   "phase": "funded",
-  "account_size_usd": 10000,
+  "account_size_usd": 100000,
   "max_daily_loss_pct": 5.0,
   "daily_reset_ist": "03:00",
   "drawdown_type": "static",

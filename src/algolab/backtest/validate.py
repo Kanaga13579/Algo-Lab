@@ -126,7 +126,7 @@ def framework_replay(cfg: dict, keep_fraction: float = 1.0, symbols=None, only_s
       symbols        - replay these symbols only (default: the profile's symbol list, as before);
       only_strategy  - replay this framework.json strategies[index] alone, whatever its enabled flag says.
     With both left as None the behaviour is unchanged."""
-    from algolab.framework.e2e import run_e2e
+    from algolab.framework.e2e import run_e2e, initial_balance
     from algolab.framework.prop import load_prop_config
     from algolab.framework import scope
 
@@ -176,6 +176,7 @@ def framework_replay(cfg: dict, keep_fraction: float = 1.0, symbols=None, only_s
             rep = run_e2e(symbols, bars=int(defaults["framework_replay_bars"]),
                           seed=int(defaults["framework_replay_seed"]), data_dir=data,
                           prop_enabled=bool(load_prop_config().get("enabled")),   # the same prop setting live uses (M1)
+                          balance=initial_balance(),   # config/backtest.json costs.initial_balance (fallback 100000.0)
                           strategy_types=tuple(enabled), keep_fraction=keep_fraction,
                           framework_cfg=fw,   # always this root's framework file, never the profile's default
                           strategy_indexes=tuple(selected))

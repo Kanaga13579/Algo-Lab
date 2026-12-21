@@ -32,13 +32,16 @@ PAIRS = {"seq_engulfing": "seq_engulfing_sell", "seq_ocl": "seq_ocl_sell",
          "seq_ocl_sell_fail_bottom": "seq_ocl_buy_fail_bottom"}
 
 
+OWNER_ENABLED_SELL = {"seq_ocl_sell"}    # the one SELL type the owner switched on (validation-gated); the rest stay off
+
+
 def test_sell_types_are_disabled_and_mirror_their_buy_entries():
     cfg = json.loads((ROOT / "config" / "framework.json").read_text())
     for buy, sell in PAIRS.items():
         buy_rows = [e for e in cfg["strategies"] if e["type"] == buy]
         sell_rows = [e for e in cfg["strategies"] if e["type"] == sell]
         assert sell_rows, f"{sell} is missing from config/framework.json"
-        assert all(e["enabled"] is False for e in sell_rows)
+        assert all(e["enabled"] is (sell in OWNER_ENABLED_SELL) for e in sell_rows)
         assert len(sell_rows) == len(buy_rows)
         assert sorted(str(e.get("symbol")) for e in sell_rows) == sorted(str(e.get("symbol")) for e in buy_rows)
 
