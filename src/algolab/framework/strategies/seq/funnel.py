@@ -57,7 +57,7 @@ class Funnel:
     def _plain(self) -> dict:
         # Level counters (mtf_*, htf_*, ltf_*, plan rev 3) are reported next to the fixed sub-stages.
         extra = sorted(k for k in (set(self.unique) | set(self.gates))
-                       if k not in GATES and k not in SUBSTAGES and k.startswith(("mtf_", "htf_", "ltf_")))
+                       if k not in GATES and k not in SUBSTAGES and k.startswith(("mtf_", "htf_", "ltf_", "life_")))
         return {"gates": {g: self._events(g) for g in GATES},
                 "substages": {s: self._events(s) for s in (*SUBSTAGES, *extra)},
                 "per_bar": {n: int(self.gates.get(n, 0)) for n in (*GATES, *SUBSTAGES, *extra)},

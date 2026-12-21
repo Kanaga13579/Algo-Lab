@@ -859,6 +859,11 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, s
             start, floor = inval, low
         cut = _cut(seg, mtf_inval)
         setup_tree.extend(cut)
+        if F.active():                                    # tracking (reporting only): HTF OCLs cut by the MTF setup's life
+            kept_ids = {e[1] for e in cut if e[0] == "htf_ocl"}
+            for e in seg:
+                if e[0] == "htf_ocl" and e[1] not in kept_ids:
+                    F.unique_hit("life_htf_cut_after_mtf_invalidation", f"{str(e[2]).split('|')[1]}|{e[3]}")
         # HTF events count only when they are inside their MTF setup's life (the events that reach the budget).
         for e in cut:
             if e[0] == "htf_ocl":
