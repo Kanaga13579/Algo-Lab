@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
@@ -652,6 +653,21 @@ def _persist(key, run: _LtfRun) -> None:
     if getattr(st, "_FAST_REPLAY", False):
         return
     st.write_json(_key_file(key), {"key": _key_text(key), "run": run.to_dict()})
+
+
+@contextmanager
+def isolated_ltf_state():
+    """Reporting only. Runs cycle computations with a private, empty LTF state and no loading of persisted runs, then
+    restores the live state exactly. The planner's view (and so every trade) is unaffected by what runs inside."""
+    global _LTF_RUNS, _load_run
+    saved, saved_load = _LTF_RUNS, _load_run
+    _LTF_RUNS = OrderedDict()
+    _load_run = lambda key, ltf: None
+    try:
+        yield
+    finally:
+        _LTF_RUNS = saved
+        _load_run = saved_load
 
 
 def _ltf_run(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time,

@@ -111,3 +111,18 @@ def test_persisted_run_resumes_after_a_restart_in_nanoseconds():
     back = C._LtfRun.from_dict(stored)
     frame_w = full.iloc[47:107]                 # the run last read bar 105, which is row 58 of this frame
     assert C._resume_pos(back, frame_w) == 58
+
+
+def test_isolated_ltf_state_enters_restores_and_hides_live_runs():
+    """Regression: the context manager once raised UnboundLocalError on entry (a module name assigned inside the function),
+    which silently failed every gated-bar diagnostic. It must enter, hide the live runs, and restore them on exit."""
+    full = _frame(120, seed=11)
+    after = full.index[40]
+    low = float(full["low"].iloc[40:].min()) + 0.0001
+    C.clear_ltf_runs()
+    C.ltf_loop(full.iloc[:60], after, low, None, None, [])
+    live = dict(C._LTF_RUNS)
+    assert live, "the fixture must create a live run"
+    with C.isolated_ltf_state():
+        assert len(C._LTF_RUNS) == 0
+    assert C._LTF_RUNS.keys() == live.keys()

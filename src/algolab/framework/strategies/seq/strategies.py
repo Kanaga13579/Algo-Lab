@@ -90,6 +90,24 @@ def _atr_tail_numpy(frame: pd.DataFrame, start: int, n: int):
 NO_SELL_PATH = "fail_kind_no_sell_path"   # block reason of the FAIL kinds (plan rev 3)
 
 
+def _count_gated_leaves(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, reason: str) -> None:
+    """Reporting only. The order path does not run on a bar that a gate blocks, so an LTF leaf that touches on that bar
+    would never get an outcome. When the funnel is collecting, look at the leaves that touch on the newest bar and record
+    the gate that stopped them: each leaf still gets exactly one outcome. Decisions are unchanged."""
+    if not F.active():
+        return
+    from algolab.framework.strategies.seq import cycle as _C
+    from algolab.framework.strategies.seq.ladder_feed import _leaf_marker, TOUCH_EVENT
+    with _C.isolated_ltf_state():                         # the live LTF state is not touched by this diagnostic
+        ev = _C.run(kind, mtf, htf, ltf)
+    if ev is None:
+        return
+    for cyc in ev.cycles:
+        for name, ocl_id, price, t in cyc.events:
+            if name in TOUCH_EVENT:
+                _leaf_marker(True, cyc, name, ocl_id)(f"gate_{reason}")   # first sighting only (see _leaf_marker)
+
+
 class SeqStrategy(MultiTimeframeStrategy):
     """Base for the seq_* strategies. Subclasses set `name` and `kind`."""
 
@@ -155,6 +173,7 @@ class SeqStrategy(MultiTimeframeStrategy):
         got = mtf_touch(self.kind, mtf)
         if got is None:
             F.block("no_mtf_setup")
+            _count_gated_leaves(self.kind, mtf, htf, ltf, "no_mtf_setup")   # reporting only: older setups can still touch
             return []
         F.hit("mtf_setup_ok")
         F.unique_hit("mtf_setup_ok", got[0])          # one event per MTF setup: keyed by its touch time
@@ -164,6 +183,7 @@ class SeqStrategy(MultiTimeframeStrategy):
             F.unique_hit("mtf_conservative_touch", got[0])
         if self.hm_gate and not self.hm_confirms(side, mtf):   # Hilega-Milega gate (MTF only), when switched on
             F.block("hm_not_confirmed")
+            _count_gated_leaves(self.kind, mtf, htf, ltf, "hm_not_confirmed")   # reporting only (see below)
             return []
         F.hit("mtf_hm_ok")
         F.unique_hit("mtf_hm_ok", got[0])

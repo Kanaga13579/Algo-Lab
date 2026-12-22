@@ -94,6 +94,18 @@ def unique_hit(gate: str, key) -> None:
             _ACTIVE._child().unique.setdefault(gate, set()).add(str(key))
 
 
+def first_time(gate: str, key) -> bool:
+    """True the first time this key is seen for this gate in the active collector, False after that (reporting only)."""
+    if _ACTIVE is None:
+        return False
+    seen = _ACTIVE.unique.setdefault(gate, set())
+    k = str(key)
+    if k in seen:
+        return False
+    seen.add(k)
+    return True
+
+
 def block(reason: str) -> None:
     if _ACTIVE is not None:
         _ACTIVE.blocks[reason] += 1

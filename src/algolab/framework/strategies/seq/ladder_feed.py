@@ -170,11 +170,16 @@ def _count_slot_lifetimes(plan: list, cycles) -> None:
             htf_id = str(d.event[1])
             htf_key = f"{htf_id.split('|')[1]}|{htf_id.split('|')[-1]}"
             F.unique_hit(f"life_slot_mtf_{d.stage}_{d.slot}", htf_key)
+            # distinct HTF OCLs bound to any MTF slot, and (OCL, slot) pairs: pairs - distinct = extra bindings
+            F.unique_hit("life_slot_mtf_distinct", htf_key)
+            F.unique_hit("life_slot_mtf_pairs", f"{htf_key}|{d.stage}_{d.slot}")
         elif d.level == "ltf" and d.stage == "leaf_aggressive" and d.context and len(d.context) > 1 and d.context[1]:
             stage, slot = d.context[1][0], d.context[1][1]
             htf_key = ltf_to_htf.get(str(d.event[1]))
             if htf_key is not None and slot is not None:
                 F.unique_hit(f"life_slot_ltf_{stage}_{slot}", f"{htf_key}|{d.event[1]}")
+                F.unique_hit("life_slot_ltf_distinct", f"{htf_key}|{d.event[1]}")
+                F.unique_hit("life_slot_ltf_pairs", f"{htf_key}|{d.event[1]}|{stage}_{slot}")
         # LTF trigger leaves (accepted allocations), counted once per LTF OCL and leaf kind, in the LTF slot that
         # leaf sits in. The aggressive leaf is the aggressive touch; the conservative leaf is the conservative touch.
         if d.level == "ltf" and d.stage in ("leaf_aggressive", "leaf_conservative") and d.context and len(d.context) > 1 \
@@ -184,6 +189,25 @@ def _count_slot_lifetimes(plan: list, cycles) -> None:
             leaf = d.stage.replace("leaf_", "")
             if htf_key is not None and slot is not None:
                 F.unique_hit(f"life_trig_{leaf}_{stage}_{slot}", f"{htf_key}|{d.event[1]}")
+                F.unique_hit(f"life_trig_{leaf}_distinct", f"{htf_key}|{d.event[1]}")   # one per LTF OCL and leaf kind
+
+
+def _leaf_marker(active: bool, cycle, name: str, ocl_id):
+    """Returns a function that records one lifetime outcome for one LTF leaf (aggressive or conservative), keyed by
+    the stable HTF key and the LTF id. Each leaf gets exactly one outcome per run, the first one reached."""
+    if not active:
+        return lambda outcome: None
+    leaf = "aggressive" if name in ("aggressive", "ltf_agg_touch") else "conservative"   # cycle events use the short names
+    htf_id = str(cycle.htf_id)
+    key = f"{htf_id.split('|')[1]}|{htf_id.split('|')[-1]}|{ocl_id}"
+    done = [False]
+
+    def mark(outcome: str) -> None:
+        # the cycle can report a touch after its bar (seen first on a later bar): one outcome per leaf, at first sighting
+        if not done[0] and F.first_time(f"life_leaf_seen_{leaf}", key):
+            done[0] = True
+            F.unique_hit(f"life_leaf_{leaf}_{outcome}", key)
+    return mark
 
 
 def _count_lifecycle_orders(orders) -> None:
@@ -277,19 +301,24 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
             # Counters look only at the newest bar; the book still sees every touch, as before.
             on_newest = t == newest
             trigger = trigger or on_newest
+            # One outcome per leaf, decided on its touch bar (the first bar the leaf is seen). Reporting only.
+            leaf_mark = _leaf_marker(F.active(), cycle, name, ocl_id)     # first sighting only (see _leaf_marker)
             if on_newest:
                 F.unique_hit("ltf_trigger_ok", ocl_id)      # one event per LTF touch on the newest bar
             d = decisions.get((TOUCH_EVENT[name], ocl_id, t))
             if d is None or d.refused is not None or d.fraction <= 0:
+                leaf_mark("plan_none" if d is None else f"plan_{d.refused}" if d.refused is not None else "plan_no_fraction")
                 if on_newest:
                     F.block("no_plan" if d is None else f"plan:{d.refused}" if d.refused is not None else "no_fraction")
                 continue
             tier = _mtf_tier(d)
             if tier is None:
+                leaf_mark("no_tier")
                 if on_newest:
                     F.block("no_tier")
                 continue
             if not _exit_rule_configured(tier, target_rr, trail_enabled):
+                leaf_mark("no_target_rr" if target_rr is None else "exit_rule_off")
                 if on_newest:                             # fail closed: the tier's exit rule is off
                     F.block("no_target_rr" if target_rr is None else "exit_rule_off")
                 continue
@@ -297,29 +326,42 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
             atr_htf = htf_atr_by_time.get(cycle.htf_key_time) if htf_atr_by_time is not None else None
             levels = stop_levels_side(side, float(cycle.htf_low), atr_htf, sl_atr_mult, broker_atr_mult)
             if levels is None:                            # no ATR (or a bad input): no order (fail closed)
+                leaf_mark("no_atr_for_stop")
                 if on_newest:
                     F.block("no_atr_for_stop")
                 continue
             # the distance to the broker level, sized and placed alike: below the entry for a BUY, above it for a SELL
             stop = (levels[1] - float(price)) if side == "SELL" else (float(price) - levels[1])
             if stop <= 0:
+                leaf_mark("broker_level_above_entry")
                 if on_newest:
                     F.block("broker_level_above_entry")
                 continue
             order, why = book.place(ocl_id, float(price), d.fraction, stop, spec, buffer_room=buffer_room,
                                     tier=tier)
             if order is None:
+                leaf_mark(f"book_{why}")
                 if on_newest:
                     F.block("min_lot_skip" if why == "below_min_lot" else why)
                 continue
             order.attr = attribution(d, ocl_id, TOUCH_EVENT[name])   # plan rev 3: which MTF / HTF / LTF OCL
             book.record_fill(order, order.lots)     # full fill assumed for the replay
+            if F.active():                         # the order passed book sizing at some point (NOT an order sent)
+                F.unique_hit(f"life_leaf_passed_book_sizing_{'aggressive' if name == 'aggressive' else 'conservative'}",
+                             f"{str(cycle.htf_id).split('|')[1]}|{str(cycle.htf_id).split('|')[-1]}|{ocl_id}")
             if t == newest:
+                leaf_mark("offered")
                 fresh.append(order)
             elif t >= earliest and newest_atr is not None and (
                     last_close >= float(price) - catch_up_max_atr * newest_atr if side == "SELL"
                     else last_close <= float(price) + catch_up_max_atr * newest_atr):
+                leaf_mark("offered_catch_up")
+                if not on_newest:                  # first seen on a later bar, offered through catch-up
+                    F.unique_hit("life_leaf_later_offered", f"{name}|{ocl_id}")
                 fresh.append(order)                 # catch-up: still within reach of its level (fail closed otherwise)
+            else:
+                leaf_mark("catch_up_dropped" if t < earliest else "catch_up_price_too_far")
+
     if F.active():
         _count_substages(ev.tree_events, newest)
         _count_plan_slots(plan, newest)
