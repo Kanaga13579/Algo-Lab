@@ -9,7 +9,7 @@ import pytest
 from algolab.framework import seq_select as S
 
 ROOT = Path(__file__).resolve().parents[1]
-COMBO = ("H1", "M15", "M5")
+COMBO = ("M15", "H1", "M5")     # (htf, mtf, ltf): mtf > htf > ltf (2026-12-19)
 NEEDED = [ROOT / "data" / f"EURUSD_{tf}.csv" for tf in ("H1", "M15", "M5")]
 pytestmark = pytest.mark.skipif(not all(p.exists() for p in NEEDED), reason="real EURUSD CSVs not present")
 

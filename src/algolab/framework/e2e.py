@@ -243,6 +243,8 @@ def run_e2e(symbols: list[str], bars: int = 3000, seed: int = 7, data_dir: Path 
         balance = initial_balance()
     base = framework_cfg if framework_cfg is not None else json.loads(
         (ROOT / "config" / "framework.json").read_text())
+    from algolab.framework import tf_hierarchy          # fail closed on an invalid timeframe triple (2026-12-19)
+    tf_hierarchy.check_config(base)
     # strategy_types is the explicit list to replay (validation passes only the strategies it enabled).
     # Selected entries are replayed as enabled; the others are left out. strategy_params overrides the
     # named strategy's params for this replay only (the tuner uses it for each trial).

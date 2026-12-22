@@ -19,13 +19,15 @@ from algolab.profile import ROOT
 # Re-pinned 2026-12-12 (owner rules). With the relaxed floor, one LTF OCL in the sample went live (1 order). The stop
 # buffer is now the HTF ATR (owner): the wider stop makes that order's planned loss exceed the per-cycle loss ceiling,
 # so it is refused (loss_ceiling). The sample places 0 orders. The strict floor also gives 0 orders.
-PINNED_DIGEST = "a5bb76b55a6d0808c319cc6ec53e36fa5c2cde8936f8c8d51cb406a7addc1551" + ""
+# Re-pinned 2026-12-19: the fixture triple is now the owner-compliant M15/H1/M5 (mtf > htf > ltf). The previous digest
+# (a5bb76b55a6d...) was for the non-compliant H1/M15/M5 triple, which the load-time check now refuses.
+PINNED_DIGEST = "dc75d79728f9f6c1a108538208b299113fa30ecaa6876d5b77f0869f950a02cf" + ""
 
 
 def test_fixed_seed_replay_output_is_unchanged():
     cfg = json.loads((ROOT / "config" / "framework.json").read_text())
     for s in cfg["strategies"]:
-        s["params"]["htf"], s["params"]["mtf"], s["params"]["ltf"] = "H1", "M15", "M5"
+        s["params"]["htf"], s["params"]["mtf"], s["params"]["ltf"] = "M15", "H1", "M5"   # mtf > htf > ltf (2026-12-19)
     cfg["timeframe"] = "M5"
     # balance is pinned at 10000: the digest was taken at that balance, and the replay's default is now the
     # config's 100000. Changing the balance moves balance-dependent report fields, so this pin keeps the old one.

@@ -648,6 +648,8 @@ async def run_framework(ad, p: dict, symbols: list[str], equity: float, now: dat
     decides whether this cycle may open new positions. The live cycle passes False when a guard blocks trading
     (kill switch, drawdown, validation, max open trades), so managed exits keep working during a halt."""
     cfg = load_config() if cfg is None else cfg
+    from algolab.framework import tf_hierarchy                 # fail closed on an invalid timeframe triple
+    tf_hierarchy.check_config(cfg)
     if not cfg.get("enabled"):
         return None
     now = utc_naive(now if now is not None else now_utc())

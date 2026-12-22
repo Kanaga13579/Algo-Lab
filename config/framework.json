@@ -3,10 +3,22 @@
   "reason": "Framework OFF (2026-12-16): no validation report exists in this clone (reports/ and data/ are git-ignored). Turn on only after algolab validate passes on real MT5 history. DRY_RUN stays true. Prop rules are in config/prop.json and are separately enabled.",
   "timeframe": "M1",
   "symbols": [
-    {"symbol": "EURUSD", "enabled": true},
-    {"symbol": "GBPUSD", "enabled": true},
-    {"symbol": "AUDUSD", "enabled": true},
-    {"symbol": "USDJPY", "enabled": true}
+    {
+      "symbol": "EURUSD",
+      "enabled": true
+    },
+    {
+      "symbol": "GBPUSD",
+      "enabled": true
+    },
+    {
+      "symbol": "AUDUSD",
+      "enabled": true
+    },
+    {
+      "symbol": "USDJPY",
+      "enabled": true
+    }
   ],
   "cycle_interval_minutes": 1,
   "max_open": 3,
@@ -59,9 +71,9 @@
       "type": "seq_ocl",
       "enabled": false,
       "params": {
-        "htf": "H4",
-        "mtf": "H1",
-        "ltf": "M15",
+        "htf": "M15",
+        "mtf": "H4",
+        "ltf": "M5",
         "atr_period": 14,
         "sizing_stop_buffer_pct": 0.05,
         "catch_up_bars": 3,
@@ -142,11 +154,11 @@
     },
     {
       "type": "seq_ocl_sell",
-      "enabled": true,
+      "enabled": false,
       "params": {
-        "htf": "H4",
-        "mtf": "H1",
-        "ltf": "M15",
+        "htf": "M15",
+        "mtf": "H4",
+        "ltf": "M5",
         "atr_period": 14,
         "sizing_stop_buffer_pct": 0.05,
         "catch_up_bars": 3,
