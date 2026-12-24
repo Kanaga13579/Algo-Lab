@@ -157,8 +157,10 @@ async def _manage_one_group(ad, groups: dict, gid: str, g, tracked: dict, live: 
         tracked.pop(str(ticket), None)
         fill = bot.fills.get(ticket)
         price, source = (fill, "fill") if fill is not None else (bar_close, "bar_close")
-        events.append(_exit_event(strategy, g.symbol, ticket, reason, price, source,
-                                  positions._realized(ad, ticket)))
+        ev = _exit_event(strategy, g.symbol, ticket, reason, price, source, positions._realized(ad, ticket))
+        # Reporting only: an SL that happened after the stop had moved (breakeven or trail) is not an initial stop-loss.
+        ev["stop_moved"] = bool(g.be_armed or g.trail is not None)
+        events.append(ev)
     if g.closed:
         del groups[gid]
     return events

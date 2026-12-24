@@ -302,8 +302,10 @@ def run_e2e(symbols: list[str], bars: int = 3000, seed: int = 7, data_dir: Path 
         from algolab.framework import attribution as _A
         _opens = {r.get("ticket"): r.get("attr") for r in _journal.read() if r.get("kind") == "open"}
         _reason = {e["ticket"]: e["reason"] for e in out["events"] if e.get("ticket") is not None}
+        _moved = {e["ticket"]: bool(e.get("stop_moved", False)) for e in out["events"] if e.get("ticket") is not None}
         trade_attr = [{"ticket": t["ticket"], "attr": _opens.get(t["ticket"]), "pnl": t["pnl"], "r": t.get("r"),
-                       "reason": _reason.get(t["ticket"], t["reason"])} for t in sim.trades]
+                       "reason": _reason.get(t["ticket"], t["reason"]),
+                       "stop_moved": _moved.get(t["ticket"], False)} for t in sim.trades]
     finally:
         ops_state.STATE_DIR, alerts.send = old_state_dir, old_send
 

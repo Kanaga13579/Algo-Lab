@@ -71,7 +71,7 @@ for side, t in (("BUY", "seq_ocl"), ("SELL", "seq_ocl_sell")):
     v["L8_win"] = round(100 * wins / len(tl), 1) if tl else None
     v["L8_net"] = round(r["net"], 2)
     v["L8_pf"] = round(gp / gl, 2) if gl else None
-    STOP = ("SL", "DISASTER", "BROKER_CLOSE")
+    STOP = ("SL", "BROKER_CLOSE")
     exit_of = {t["ticket"]: str(t.get("exit_time")) for t in r.get("trade_log", [])}
     htf_rows = {}
     for t in r.get("trade_attribution", []):
@@ -79,16 +79,20 @@ for side, t in (("BUY", "seq_ocl"), ("SELL", "seq_ocl_sell")):
         oid = a.get("htf_ocl")
         if oid is None:
             continue
-        row = htf_rows.setdefault(oid, {"slots": set(), "trades": 0, "stopped": 0, "stop_exits": set()})
+        row = htf_rows.setdefault(oid, {"slots": set(), "trades": 0, "stopped": 0, "stop_exits": set(), "moved_exits": set()})
         row["slots"].add(a.get("htf")); row["trades"] += 1
-        if t.get("reason") in STOP:
+        initial_sl = t.get("reason") == "SL" and not t.get("stop_moved")      # the initial stop, never moved
+        if initial_sl or t.get("reason") == "BROKER_CLOSE":                  # BROKER_CLOSE = the broker's hard initial stop
             row["stopped"] += 1
             row["stop_exits"].add(exit_of.get(t["ticket"]))
+        elif t.get("reason") == "SL" and t.get("stop_moved"):                # breakeven or trail: reported separately
+            row["moved_exits"].add(exit_of.get(t["ticket"]))
     v["_htf_rows"] = htf_rows
     v["L8_htf_traded"] = len(htf_rows)
     v["L8_htf_stopped"] = sum(1 for x in htf_rows.values() if x["stopped"])
     v["L8_stop_events"] = sum(len(x["stop_exits"]) for x in htf_rows.values())
     v["L8_stopped_trades"] = sum(x["stopped"] for x in htf_rows.values())
+    v["L8_moved_events"] = sum(len(x["moved_exits"]) for x in htf_rows.values())
     fc = r.get("framework_closures") or {}
     for k in ("SL", "TRAIL", "BROKER_CLOSE", "TP", "DISASTER"): v[f"L8_exit_{k}"] = fc.get(k, 0)
     # consistency checks (must hold, or the report is wrong)
@@ -174,12 +178,13 @@ out.append(line("       ├ stop-loss (SL)", "L8_exit_SL", ""))
 out.append(line("       ├ trailing stop (TRAIL)", "L8_exit_TRAIL", ""))
 out.append(line("       └ broker close (BROKER_CLOSE)", "L8_exit_BROKER_CLOSE", ""))
 out.append("")
-out.append("STOP-LOSSES PER HTF OCL (lifetime; stop = SL, DISASTER or BROKER_CLOSE)")
+out.append("STOP-LOSSES PER HTF OCL (lifetime; initial stop only: SL that never moved, or the broker's hard stop)")
 out.append(f"{'LEVEL':<56}{'BUY':>10}{'SELL':>10}   UNIT")
 out.append(line("    HTF OCLs traded", "L8_htf_traded", "lifetime"))
 out.append(line("    HTF OCLs with at least one stop-loss", "L8_htf_stopped", "lifetime"))
 out.append(line("    stop-loss events (distinct exits per HTF OCL)", "L8_stop_events", "lifetime"))
 out.append(line("    stopped trades", "L8_stopped_trades", "lifetime"))
+out.append(line("    moved-stop exits (breakeven or trail, counted separately)", "L8_moved_events", "lifetime"))
 out.append("    per HTF OCL (id = MTF touch | HTF key time):")
 for side in ("BUY", "SELL"):
     out.append(f"    {side}")
