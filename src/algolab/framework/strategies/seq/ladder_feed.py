@@ -94,7 +94,7 @@ def _count_ocl_ordinals(plan: list, newest) -> None:
             F.hit(f"htf_conservative_ocl_{slot}")
 
 
-def attribution(d, ocl_id: str, touch: str) -> dict:
+def attribution(d, ocl_id: str, touch: str, htf_of: dict | None = None) -> dict:
     """Which MTF level, HTF OCL and LTF OCL an order came from (plan rev 3). Read from the touch decision's context:
     (MTF (stage, slot, budget) or None, HTF (stage, slot, budget) or None, leaf stage). Labels are stable strings,
     so the attribution report can group on them: e.g. mtf "aggressive_1", htf "conservative_2", ltf "aggressive"."""
@@ -108,7 +108,16 @@ def attribution(d, ocl_id: str, touch: str) -> dict:
             "ltf": "aggressive" if touch == "ltf_agg_touch" else "conservative",
             "leaf": leaf,
             "ltf_ocl": str(ocl_id),
+            "htf_ocl": _stable_htf((htf_of or {}).get(str(ocl_id))),
             "tier": tier}
+
+
+def _stable_htf(htf_id) -> str | None:
+    """The HTF OCL's stable identity: its MTF touch time and its key time (the cycle id carries a window position)."""
+    if htf_id is None:
+        return None
+    p = str(htf_id).split("|")
+    return f"{p[1]}|{p[-1]}" if len(p) >= 4 else str(htf_id)
 
 
 def _count_lifecycle(cycles) -> None:
@@ -276,6 +285,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
     if F.active():
         _count_unique_events(plan, ev.tree_events)
     decisions = {(d.event[0], d.event[1], d.event[-1]): d for d in plan}
+    htf_of = {str(e[1]): str(e[2]) for e in ev.tree_events if e[0] == "ltf_ocl" and len(e) > 2}   # LTF OCL -> its HTF OCL
     newest = ltf.index[-1]
     # Audit 2026-12-12: orders are offered on the newest closed bar and on up to catch_up_bars-1 earlier bars, so a
     # cycle that runs late (or a transient refusal) does not lose the setup. An older touch is offered only while the
@@ -344,7 +354,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                 if on_newest:
                     F.block("min_lot_skip" if why == "below_min_lot" else why)
                 continue
-            order.attr = attribution(d, ocl_id, TOUCH_EVENT[name])   # plan rev 3: which MTF / HTF / LTF OCL
+            order.attr = attribution(d, ocl_id, TOUCH_EVENT[name], htf_of)   # plan rev 3: which MTF / HTF / LTF OCL
             book.record_fill(order, order.lots)     # full fill assumed for the replay
             if F.active():                         # the order passed book sizing at some point (NOT an order sent)
                 F.unique_hit(f"life_leaf_passed_book_sizing_{'aggressive' if name == 'aggressive' else 'conservative'}",

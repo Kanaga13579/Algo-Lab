@@ -72,16 +72,23 @@ for side, t in (("BUY", "seq_ocl"), ("SELL", "seq_ocl_sell")):
     v["L8_net"] = round(r["net"], 2)
     v["L8_pf"] = round(gp / gl, 2) if gl else None
     STOP = ("SL", "DISASTER", "BROKER_CLOSE")
-    slots = ["aggressive_1", "aggressive_2", "aggressive_3", "conservative_1", "conservative_2"]
-    stopped = {k: set() for k in slots}; traded = {k: set() for k in slots}
+    exit_of = {t["ticket"]: str(t.get("exit_time")) for t in r.get("trade_log", [])}
+    htf_rows = {}
     for t in r.get("trade_attribution", []):
-        lab = (t.get("attr") or {}).get("htf")
-        if lab not in stopped: continue
-        traded[lab].add((t.get("attr") or {}).get("ltf_ocl"))
-        if t.get("reason") in STOP: stopped[lab].add((t.get("attr") or {}).get("ltf_ocl"))
-    for k in slots:
-        v[f"L8_stop_{k}"] = len(stopped[k])
-        v[f"L8_traded_{k}"] = len(traded[k])
+        a = t.get("attr") or {}
+        oid = a.get("htf_ocl")
+        if oid is None:
+            continue
+        row = htf_rows.setdefault(oid, {"slots": set(), "trades": 0, "stopped": 0, "stop_exits": set()})
+        row["slots"].add(a.get("htf")); row["trades"] += 1
+        if t.get("reason") in STOP:
+            row["stopped"] += 1
+            row["stop_exits"].add(exit_of.get(t["ticket"]))
+    v["_htf_rows"] = htf_rows
+    v["L8_htf_traded"] = len(htf_rows)
+    v["L8_htf_stopped"] = sum(1 for x in htf_rows.values() if x["stopped"])
+    v["L8_stop_events"] = sum(len(x["stop_exits"]) for x in htf_rows.values())
+    v["L8_stopped_trades"] = sum(x["stopped"] for x in htf_rows.values())
     fc = r.get("framework_closures") or {}
     for k in ("SL", "TRAIL", "BROKER_CLOSE", "TP", "DISASTER"): v[f"L8_exit_{k}"] = fc.get(k, 0)
     # consistency checks (must hold, or the report is wrong)
@@ -167,11 +174,18 @@ out.append(line("       ├ stop-loss (SL)", "L8_exit_SL", ""))
 out.append(line("       ├ trailing stop (TRAIL)", "L8_exit_TRAIL", ""))
 out.append(line("       └ broker close (BROKER_CLOSE)", "L8_exit_BROKER_CLOSE", ""))
 out.append("")
-out.append("STOP-OUTS BY HTF SLOT (lifetime, once per LTF OCL; stop = SL, DISASTER or BROKER_CLOSE)")
-out.append(f"{'HTF slot':<56}{'BUY':>10}{'SELL':>10}   UNIT")
-for k in ["aggressive_1", "aggressive_2", "aggressive_3", "conservative_1", "conservative_2"]:
-    out.append(line(f"    {k} LTF OCLs stopped out", f"L8_stop_{k}", "lifetime"))
-    out.append(line(f"    {k} LTF OCLs traded", f"L8_traded_{k}", "lifetime"))
+out.append("STOP-LOSSES PER HTF OCL (lifetime; stop = SL, DISASTER or BROKER_CLOSE)")
+out.append(f"{'LEVEL':<56}{'BUY':>10}{'SELL':>10}   UNIT")
+out.append(line("    HTF OCLs traded", "L8_htf_traded", "lifetime"))
+out.append(line("    HTF OCLs with at least one stop-loss", "L8_htf_stopped", "lifetime"))
+out.append(line("    stop-loss events (distinct exits per HTF OCL)", "L8_stop_events", "lifetime"))
+out.append(line("    stopped trades", "L8_stopped_trades", "lifetime"))
+out.append("    per HTF OCL (id = MTF touch | HTF key time):")
+for side in ("BUY", "SELL"):
+    out.append(f"    {side}")
+    for oid, x in sorted(rows[side]["_htf_rows"].items()):
+        slots = ",".join(sorted(str(q) for q in x["slots"]))
+        out.append(f"       {oid:<40} slot {slots:<18} trades {x['trades']:>2}  stopped {x['stopped']:>2}  stop events {len(x['stop_exits']):>2}")
 out.append("")
 out.append("Consistency checks (True = the report adds up):")
 for side in ("BUY", "SELL"):
