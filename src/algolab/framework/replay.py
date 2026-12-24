@@ -19,6 +19,28 @@ from algolab.ops.risk_units import planned_risk_money, r_multiple
 
 CONTRACT = 100000.0
 
+# The USD pair that converts each non-USD quote currency to the account currency (market convention). A cross
+# such as EURGBP is converted through GBPUSD; EURJPY and GBPJPY through USDJPY.
+USD_CONVERSION_PAIR = {"EUR": "EURUSD", "GBP": "GBPUSD", "AUD": "AUDUSD", "NZD": "NZDUSD",
+                       "JPY": "USDJPY", "CAD": "USDCAD", "CHF": "USDCHF"}
+
+
+def conversion_symbols(symbols) -> list[str]:
+    """USD conversion pairs the replay needs for these symbols, in order, without the ones already listed.
+    They are loaded as DATA only: the replay trades the symbols it is given and reads a conversion pair for its
+    rate. Raises AdapterError for a quote currency with no known USD pair (fail closed)."""
+    out: list[str] = []
+    for sym in symbols:
+        quote = sym[3:6]
+        if quote == "USD":
+            continue
+        pair = USD_CONVERSION_PAIR.get(quote)
+        if pair is None:
+            raise AdapterError(f"no USD conversion for quote {quote} ({sym}): add it to USD_CONVERSION_PAIR")
+        if pair not in symbols and pair not in out:
+            out.append(pair)
+    return out
+
 
 class SimBroker:
     def __init__(self, data: dict[str, dict[str, pd.DataFrame]], index: pd.DatetimeIndex,

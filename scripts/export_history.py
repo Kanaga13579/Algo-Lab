@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import MetaTrader5 as mt5
+import numpy as np
 import pandas as pd
 
 TF = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5, "M15": mt5.TIMEFRAME_M15, "M30": mt5.TIMEFRAME_M30,
@@ -41,12 +42,32 @@ def fetch_max(symbol, tf, bars, now):
     return None
 
 
+def fetch_full(symbol, tf, bars, now, max_batches=50):
+    # The newest batch is one count request (at most `bars` bars). Then walk back: each request is anchored on the
+    # oldest bar held so far, until a batch comes back short (the broker has no older bars). That reaches the
+    # server's first bar, which one count request does not (it stops at `bars`). Measured on the test terminal
+    # (EURUSD): M5 +1210 bars, M15 and H1 about +1000 bars beyond a single 99000-bar request.
+    first = fetch_max(symbol, tf, bars, now)
+    if first is None:
+        return None
+    parts = [first]
+    for _ in range(max_batches - 1):
+        if len(parts[-1]) < bars:
+            break                                             # the last batch was short: nothing older
+        oldest = datetime.fromtimestamp(int(parts[-1]["time"][0]), tz=timezone.utc).replace(tzinfo=None)
+        batch = mt5.copy_rates_from(symbol, TF[tf], oldest, bars)
+        if batch is None or len(batch) == 0:
+            break
+        parts.append(batch)
+    return np.concatenate(parts)
+
+
 def export(symbol, tf, days, out_dir, utc, offset_h, bars=0):
     # The MetaTrader5 API takes naive datetimes in UTC; timezone-aware values give "Invalid params".
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     rates, used = None, None
     if bars:
-        rates = fetch_max(symbol, tf, bars, now)
+        rates = fetch_full(symbol, tf, bars, now)
         used = f"{len(rates)} bars" if rates is not None else None
     else:
         # The terminal refuses ranges beyond its history depth ("Invalid params"; M1 90 days failed on the test
@@ -66,7 +87,8 @@ def export(symbol, tf, days, out_dir, utc, offset_h, bars=0):
     df["time"] = pd.to_datetime(t, unit="s")
     df = df[COLS].drop_duplicates("time").sort_values("time")
     path = out_dir / f"{symbol}_{tf}.csv"
-    if path.exists():
+    existing = path.exists() and path.stat().st_size > 0       # an empty placeholder file has no bars to merge
+    if existing:
         old = pd.read_csv(path, parse_dates=["time"])
         both = old.merge(df, on="time", suffixes=("_old", "_new"))
         same = both[[c + s for c in ("open", "high", "low", "close") for s in ("_old", "_new")]]
@@ -85,7 +107,7 @@ def main():
     ap.add_argument("--days", type=int, default=90)
     ap.add_argument("--tfs", nargs="+", default=["M1", "M5", "M15"], choices=sorted(TF))
     ap.add_argument("--bars", type=int, default=0,
-                    help="export the newest N bars per timeframe instead of --days (max-history export; 99000 fits the terminal's 100000 Max bars)")
+                    help="export the broker's full history per timeframe, walking back from the newest N bars per request (99000 fits the terminal's 100000 Max bars)")
     ap.add_argument("--out", default=str(Path(__file__).parent / "staging"))
     ap.add_argument("--repo", default="/workspaces/Algo-Lab", help="repo root (symbols come from config/ops.json)")
     ap.add_argument("--raw", action="store_true", help="keep broker server time (not for data/)")

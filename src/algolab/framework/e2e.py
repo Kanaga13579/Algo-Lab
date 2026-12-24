@@ -26,7 +26,7 @@ import pandas as pd
 
 from algolab.backtest.engine import load_csv
 from algolab.framework.prop import PropRules, load_prop_config
-from algolab.framework.replay import SimBroker, run_replay
+from algolab.framework.replay import SimBroker, conversion_symbols, run_replay
 from algolab.framework.timeframe import TimeFrame, normalize_tf
 from algolab.ops import alerts, state as ops_state
 from algolab.profile import ROOT
@@ -131,24 +131,27 @@ def build_window(symbols: list[str], bars: int, seed: int, data_dir: Path | None
     if not dated and not (0.0 <= a < b <= 1.0):
         raise ValueError(f"window must satisfy 0 <= start < end <= 1 (got {window})")
     clock = tfs[0]
-    real = data_dir is not None and all(tf_file(data_dir, s, tf).exists() for s in symbols for tf in tfs)
+    # The USD conversion pairs of crosses (EURGBP -> GBPUSD, EURJPY -> USDJPY) are loaded as data too, so the broker
+    # can convert P&L. They are not traded: the replay trades only `symbols` (see replay.conversion_symbols).
+    loaded = list(symbols) + conversion_symbols(symbols)
+    real = data_dir is not None and all(tf_file(data_dir, s, tf).exists() for s in loaded for tf in tfs)
     if real:
-        per = {s: load_real(s, data_dir, tfs) for s in symbols}
-        index = per[symbols[0]][clock].index
-        for s in symbols[1:]:
+        per = {s: load_real(s, data_dir, tfs) for s in loaded}
+        index = per[loaded[0]][clock].index
+        for s in loaded[1:]:
             index = index.intersection(per[s][clock].index)
         index = index.sort_values()
         if keep_fraction < 1.0:
             index = index[: max(int(len(index) * keep_fraction), 1)]
         end = index[-1]
-        for s in symbols:
+        for s in loaded:
             for tf in tfs:
                 df = per[s][tf]
                 per[s][tf] = df.loc[index] if tf == clock else df[df.index <= end]
         source = f"CSV in {data_dir}"
     else:
-        per = {s: synthetic(s, bars, seed, tfs) for s in symbols}
-        index = per[symbols[0]][clock].index
+        per = {s: synthetic(s, bars, seed, tfs) for s in loaded}
+        index = per[loaded[0]][clock].index
         source = "SYNTHETIC random walk (not market data; proves wiring only)"
 
     n = len(index)
@@ -157,7 +160,7 @@ def build_window(symbols: list[str], bars: int, seed: int, data_dir: Path | None
         raise ValueError(f"window {window} is empty for {n} bars")
     start_at = index[lo]
     idx = index[max(lo - warm, 0):hi]
-    for s in symbols:
+    for s in loaded:
         for tf in tfs:
             df = per[s][tf]
             per[s][tf] = df.loc[idx] if tf == clock else df[df.index <= idx[-1]]

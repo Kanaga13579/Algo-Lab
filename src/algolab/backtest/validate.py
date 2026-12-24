@@ -164,7 +164,15 @@ def framework_replay(cfg: dict, keep_fraction: float = 1.0, symbols=None, only_s
         return {"passed": False, "types": enabled, "trades": 0, "net": 0.0, "profit_factor": None,
                 "reasons": ["no symbols to replay: fail closed"]}
     data = ROOT / "data"
-    missing = [s for s in symbols for tf in tfs if not (data / f"{s}_{tf}.csv").exists()]
+    # The USD conversion pairs of crosses are replayed as data (e2e.build_window), so their files must exist too.
+    from algolab.framework.replay import conversion_symbols
+    from algolab.live.adapter import AdapterError
+    try:
+        needed = list(symbols) + [c for c in conversion_symbols(symbols) if c not in symbols]
+    except AdapterError as e:
+        return {"passed": False, "types": enabled, "trades": 0, "net": 0.0, "profit_factor": None,
+                "reasons": [f"replay cannot convert P&L: {e}"]}
+    missing = [s for s in needed for tf in tfs if not (data / f"{s}_{tf}.csv").exists()]
     if missing:
         return {"passed": False, "types": enabled, "trades": 0, "net": 0.0, "profit_factor": None,
                 "reasons": [f"real {'/'.join(tfs)} data missing for replay: {sorted(set(missing))[:5]}"]}
