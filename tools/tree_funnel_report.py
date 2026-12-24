@@ -71,6 +71,17 @@ for side, t in (("BUY", "seq_ocl"), ("SELL", "seq_ocl_sell")):
     v["L8_win"] = round(100 * wins / len(tl), 1) if tl else None
     v["L8_net"] = round(r["net"], 2)
     v["L8_pf"] = round(gp / gl, 2) if gl else None
+    STOP = ("SL", "DISASTER", "BROKER_CLOSE")
+    slots = ["aggressive_1", "aggressive_2", "aggressive_3", "conservative_1", "conservative_2"]
+    stopped = {k: set() for k in slots}; traded = {k: set() for k in slots}
+    for t in r.get("trade_attribution", []):
+        lab = (t.get("attr") or {}).get("htf")
+        if lab not in stopped: continue
+        traded[lab].add((t.get("attr") or {}).get("ltf_ocl"))
+        if t.get("reason") in STOP: stopped[lab].add((t.get("attr") or {}).get("ltf_ocl"))
+    for k in slots:
+        v[f"L8_stop_{k}"] = len(stopped[k])
+        v[f"L8_traded_{k}"] = len(traded[k])
     fc = r.get("framework_closures") or {}
     for k in ("SL", "TRAIL", "BROKER_CLOSE", "TP", "DISASTER"): v[f"L8_exit_{k}"] = fc.get(k, 0)
     # consistency checks (must hold, or the report is wrong)
@@ -155,6 +166,12 @@ out.append(line("    └ exits", "L8_exit_SL", ""))
 out.append(line("       ├ stop-loss (SL)", "L8_exit_SL", ""))
 out.append(line("       ├ trailing stop (TRAIL)", "L8_exit_TRAIL", ""))
 out.append(line("       └ broker close (BROKER_CLOSE)", "L8_exit_BROKER_CLOSE", ""))
+out.append("")
+out.append("STOP-OUTS BY HTF SLOT (lifetime, once per LTF OCL; stop = SL, DISASTER or BROKER_CLOSE)")
+out.append(f"{'HTF slot':<56}{'BUY':>10}{'SELL':>10}   UNIT")
+for k in ["aggressive_1", "aggressive_2", "aggressive_3", "conservative_1", "conservative_2"]:
+    out.append(line(f"    {k} LTF OCLs stopped out", f"L8_stop_{k}", "lifetime"))
+    out.append(line(f"    {k} LTF OCLs traded", f"L8_traded_{k}", "lifetime"))
 out.append("")
 out.append("Consistency checks (True = the report adds up):")
 for side in ("BUY", "SELL"):
