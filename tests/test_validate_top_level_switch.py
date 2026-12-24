@@ -10,7 +10,7 @@ import json
 
 from algolab.backtest import validate
 
-NO_DATA_SYMBOL = "ZZZNODATA"
+NO_DATA_SYMBOL = "AUDNZD"
 
 
 def _framework(tmp_path, top_enabled: bool):
