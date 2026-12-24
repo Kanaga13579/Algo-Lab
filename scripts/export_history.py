@@ -16,32 +16,51 @@ import argparse
 import json
 import shutil
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import MetaTrader5 as mt5
 import pandas as pd
 
-TF = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5, "M15": mt5.TIMEFRAME_M15}
+TF = {"M1": mt5.TIMEFRAME_M1, "M5": mt5.TIMEFRAME_M5, "M15": mt5.TIMEFRAME_M15, "M30": mt5.TIMEFRAME_M30,
+      "H1": mt5.TIMEFRAME_H1, "H4": mt5.TIMEFRAME_H4, "D1": mt5.TIMEFRAME_D1, "W1": mt5.TIMEFRAME_W1,
+      "MN1": mt5.TIMEFRAME_MN1}
 COLS = ["time", "open", "high", "low", "close", "tick_volume"]
 
 
-def export(symbol, tf, days, out_dir, utc, offset_h):
+def fetch_max(symbol, tf, bars, now):
+    # Count-based request: returns the newest `bars` bars the terminal holds (its Max bars setting caps this, 100000
+    # by default). A timeframe the terminal has not loaded yet answers "Call failed" for a while; retry, then give up.
+    for attempt in range(1, 16):
+        rates = mt5.copy_rates_from(symbol, TF[tf], now, bars)
+        if rates is not None and len(rates) > 0:
+            return rates
+        print(f"  {symbol} {tf}: attempt {attempt} gave no bars ({mt5.last_error()}); retrying", flush=True)
+        time.sleep(15)
+    return None
+
+
+def export(symbol, tf, days, out_dir, utc, offset_h, bars=0):
     # The MetaTrader5 API takes naive datetimes in UTC; timezone-aware values give "Invalid params".
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     rates, used = None, None
-    # The terminal refuses ranges beyond its history depth ("Invalid params"; M1 90 days failed on the test
-    # terminal while 60 days worked). Step down and report the window actually used. Never silent.
-    for d in [x for x in (days, 60, 45, 30) if x <= days]:
-        rates = mt5.copy_rates_range(symbol, TF[tf], now - timedelta(days=d), now)
-        if rates is not None and len(rates) > 0:
-            used = d
-            break
+    if bars:
+        rates = fetch_max(symbol, tf, bars, now)
+        used = f"{len(rates)} bars" if rates is not None else None
+    else:
+        # The terminal refuses ranges beyond its history depth ("Invalid params"; M1 90 days failed on the test
+        # terminal while 60 days worked). Step down and report the window actually used. Never silent.
+        for d in [x for x in (days, 60, 45, 30) if x <= days]:
+            rates = mt5.copy_rates_range(symbol, TF[tf], now - timedelta(days=d), now)
+            if rates is not None and len(rates) > 0:
+                used = d
+                break
+        if used != days and used is not None:
+            print(f"  {symbol} {tf}: requested {days} days, terminal gave {used} days", flush=True)
     if rates is None or len(rates) == 0:
         raise RuntimeError(f"{symbol} {tf}: no bars ({mt5.last_error()}). Check the terminal's Max bars in chart "
                            "(Tools > Options > Charts) and that the symbol is in Market Watch.")
-    if used != days:
-        print(f"  {symbol} {tf}: requested {days} days, terminal gave {used} days", flush=True)
     df = pd.DataFrame(rates)
     t = df["time"] - (offset_h * 3600 if utc else 0)        # epoch seconds; UTC unless --raw
     df["time"] = pd.to_datetime(t, unit="s")
@@ -64,7 +83,9 @@ def export(symbol, tf, days, out_dir, utc, offset_h):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=90)
-    ap.add_argument("--tfs", nargs="+", default=["M1", "M5", "M15"])
+    ap.add_argument("--tfs", nargs="+", default=["M1", "M5", "M15"], choices=sorted(TF))
+    ap.add_argument("--bars", type=int, default=0,
+                    help="export the newest N bars per timeframe instead of --days (max-history export; 99000 fits the terminal's 100000 Max bars)")
     ap.add_argument("--out", default=str(Path(__file__).parent / "staging"))
     ap.add_argument("--repo", default="/workspaces/Algo-Lab", help="repo root (symbols come from config/ops.json)")
     ap.add_argument("--raw", action="store_true", help="keep broker server time (not for data/)")
@@ -89,7 +110,7 @@ def main():
             if not mt5.symbol_select(s, True):
                 sys.exit(f"{s}: not available in Market Watch")
             for tf in args.tfs:
-                export(s, tf, args.days, out, utc, args.offset_hours)
+                export(s, tf, args.days, out, utc, args.offset_hours, args.bars)
     finally:
         mt5.shutdown()
 

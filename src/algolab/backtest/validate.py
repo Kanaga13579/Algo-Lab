@@ -212,7 +212,9 @@ def load_profile_symbols() -> list[str]:
 
 def run_validation() -> dict:
     cfg = json.loads((ROOT / "config" / "validation.json").read_text())
-    framework = framework_replay(cfg, keep_fraction=1.0)
+    # entry_only: the entries' own enabled flags decide what is replayed. The top-level framework switch stays
+    # off until validation passes, so using it here would select nothing and fail closed forever (Catch-22).
+    framework = framework_replay(cfg, keep_fraction=1.0, entry_only=True)
     reasons = [f"framework replay: {r}" for r in framework["reasons"] if "passed" not in r]
     result = {"passed": framework["passed"], "reasons": reasons or ["all gates passed"],
               "framework": framework, "fingerprint": config_fingerprint(), "ts": now_utc().isoformat()}
