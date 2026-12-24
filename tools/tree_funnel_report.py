@@ -191,11 +191,12 @@ for side in ("BUY", "SELL"):
     for oid, x in sorted(rows[side]["_htf_rows"].items()):
         slots = ",".join(sorted(str(q) for q in x["slots"]))
         out.append(f"       {oid:<40} slot {slots:<18} trades {x['trades']:>2}  stopped {x['stopped']:>2}  stop events {len(x['stop_exits']):>2}")
-out.append("")
-out.append("Consistency checks (True = the report adds up):")
-for side in ("BUY", "SELL"):
-    for name, ok in rows[side]["_checks"]:
-        out.append(f"  {side:<5} {ok!s:<6} {name}")
+if SHOW_CHECKS:
+    out.append("")
+    out.append("Consistency checks (True = the report adds up):")
+    for side in ("BUY", "SELL"):
+        for name, ok in rows[side]["_checks"]:
+            out.append(f"  {side:<5} {ok!s:<6} {name}")
 txt = "\n".join(out)
 print(txt)
 if SHOW_CHECKS:
