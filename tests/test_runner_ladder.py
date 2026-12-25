@@ -131,7 +131,7 @@ def test_group_factory_creates_one_group_per_group_id_and_reuses_it():
     personal = PersonalRules.from_dict(_personal_rules())
     groups = {}
     factory = FR.make_group_factory(cfg, personal, groups)
-    rec = {"symbol": "EURUSD", "ladder": True, "group_id": "seq_ocl|EURUSD|t1",
+    rec = {"symbol": "EURUSD", "ladder": True, "group_id": "seq_ocl|EURUSD|t1", "side": "BUY",
            "htf_low": 1.09, "ltf": "M5", "atr_period": 14}
     first = factory(rec)
     assert isinstance(first, PositionGroup) and first.group_id == "seq_ocl|EURUSD|t1"

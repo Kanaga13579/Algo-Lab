@@ -70,7 +70,10 @@ def new_record(rec: dict, *, strategy: str, ltf: str, htf: str) -> dict:
 def new_group_record(rec: dict, *, strategy: str) -> dict:
     """Tracking record for a ladder child. Its exits belong to the position group (live/groups.py), so manage()
     skips it. It stays tracked so reconcile() sees the broker position and flatten() can close it."""
-    return {"ticket": int(rec["ticket"]), "strategy": strategy, "symbol": rec["symbol"], "side": rec.get("side", "BUY"),
+    side = rec.get("side")
+    if side not in ("BUY", "SELL"):              # fail closed: a SELL tracked as BUY would be closed at the wrong quote
+        raise ValueError(f"ladder child {rec.get('ticket')} has no valid side {side!r}")
+    return {"ticket": int(rec["ticket"]), "strategy": strategy, "symbol": rec["symbol"], "side": side,
             "entry_index": rec.get("entry_index"),
             "volume": float(rec["lots"]), "group_id": rec["group_id"],
             "entry": float(rec.get("fill_price") or rec.get("entry") or 0.0)}

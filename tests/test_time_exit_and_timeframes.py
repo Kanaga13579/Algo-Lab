@@ -136,9 +136,10 @@ def test_real_h4_data_is_aligned_to_the_clock_and_never_read_past_it(tmp_path):
     assert per["EURUSD"]["H4"].index.max() <= index[-1]          # no H4 bar opens after the replay's last bar
 
 
-def test_missing_h4_file_falls_back_to_synthetic_not_a_half_real_run(tmp_path):
+def test_missing_h4_file_fails_closed_not_a_half_real_or_synthetic_run(tmp_path):
+    import pytest
     _write_csv(tmp_path / "EURUSD_M15.csv", pd.date_range("2026-01-05", periods=300, freq="15min"), 1)
-    _, _, source = build_data(["EURUSD"], 800, 7, tmp_path, tfs=("M15", "H4"))
-    assert source.startswith("SYNTHETIC")
+    with pytest.raises(FileNotFoundError, match="EURUSD_H4.csv"):   # 2026-12-24: no silent synthetic fallback
+        build_data(["EURUSD"], 800, 7, tmp_path, tfs=("M15", "H4"))
 
 

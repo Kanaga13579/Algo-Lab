@@ -64,6 +64,9 @@ class SimBroker:
                 self._conversion_pair(sym)
             except AdapterError as e:
                 raise ValueError(f"replay has no conversion to USD for {sym}: {e}") from e
+        no_spread = sorted(s for s in self.data if s not in self.spreads)
+        if no_spread:                                 # fail closed: every loaded symbol needs a spread (2026-12-24)
+            raise ValueError(f"replay has no spread for {no_spread}: load the conversion pairs' spreads too")
 
     # ---- time ----
     def set_index(self, i: int) -> None:
@@ -71,7 +74,10 @@ class SimBroker:
         self.now = self.index[i]
 
     def _ohlc(self, sym: str, tf: str, j: int) -> tuple[float, float, float, float]:
-        r = self.data[sym][tf].iloc[j]
+        frames = self.data.get(sym)
+        if frames is None or tf not in frames:       # AdapterError, not KeyError: callers (sizing) treat it as "no pair"
+            raise AdapterError(f"replay has no {tf} bars for {sym}")
+        r = frames[tf].iloc[j]
         return float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"])
 
     def _mid(self, sym: str) -> float:
@@ -103,6 +109,8 @@ class SimBroker:
         return []
 
     def tick(self, symbol: str) -> dict:
+        if symbol not in self.spreads:
+            raise AdapterError(f"replay has no spread for {symbol}")
         mid = self._mid(symbol)
         half = self.spreads[symbol] / 2
         return {"bid": mid - half, "ask": mid + half}

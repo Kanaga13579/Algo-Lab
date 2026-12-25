@@ -40,7 +40,7 @@ from algolab.live import peg
 from algolab.live.adapter import AdapterError
 from algolab.live.sizing import matrix_risk_factor, quote_to_account_rate, scaled_lots
 from algolab.ops import alerts, journal, news_scraper
-from algolab.ops.state import now_utc, read_json, write_json
+from algolab.ops.state import engage_kill, now_utc, read_json, write_json
 from algolab.profile import ROOT
 
 log = logging.getLogger("algolab.framework")
@@ -374,6 +374,10 @@ def make_group_factory(cfg: dict, personal: PersonalRules | None, groups: dict):
         if gid in groups:
             return groups[gid]
         sym = rec["symbol"]
+        # Fail closed on the side: a SELL group built as BUY runs BUY stop rules and closes at the bid (2026-12-24).
+        side = rec.get("side")
+        if side not in ("BUY", "SELL"):
+            raise ValueError(f"ladder fill {rec.get('ticket')} has no valid side {side!r}: refusing to build its group")
         # The MTF entry tier sets the exit rule (plan: aggressive = fixed RR, conservative = trail).
         tier = rec.get("tier")
         if tier == "aggressive":
@@ -385,7 +389,7 @@ def make_group_factory(cfg: dict, personal: PersonalRules | None, groups: dict):
         return PositionGroup(group_id=gid, symbol=sym, htf_low=float(rec["htf_low"]),
                              protection=Protection.from_dict(cfg.get("protect", {})),
                              target_rr=target, pip=ForexSymbol(sym).pip, ltf=rec["ltf"],
-                             atr_period=int(rec["atr_period"]), exit_mode=mode, htf=rec.get("htf"))
+                             atr_period=int(rec["atr_period"]), exit_mode=mode, htf=rec.get("htf"), side=side)
     return factory
 
 
@@ -421,7 +425,9 @@ def build_bot(ad, p: dict, symbols: list[str], equity: float, cfg: dict, account
               sizer=make_sizer(ad, equity, cfg, account_ccy, guard, now, exposure, news, caps=entry_caps,
                                matrix_scaling=(getattr(personal, "matrix_risk_scaling", True) if personal is not None else True),
                                slots=matrix.live_slots(cfg, symbols)),
-              group_factory=make_group_factory(cfg, personal, groups), groups=groups)
+              group_factory=make_group_factory(cfg, personal, groups), groups=groups,
+              # A halt (an untracked fill) engages the KILL switch, so a restart cannot resume entries (2026-12-25).
+              on_halt=lambda reason: engage_kill(f"bot halted: {reason}"))
     if entry_mode == "peg":                     # plan 6.10: live entries are bounded pegs; exits stay market
         rules = peg.PegRules.from_personal(personal) if personal is not None else None
         bot.entry_executor = peg.make_executor(ad, rules, cfg["magic"], cfg["deviation_points"])

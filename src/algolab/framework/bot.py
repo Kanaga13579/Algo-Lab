@@ -82,6 +82,9 @@ class Bot:
     event_counts: dict = field(default_factory=dict, repr=False)
     group_factory: Callable[[dict], PositionGroup | None] | None = None   # rec -> the MTF cycle's group, or None
     groups: dict = field(default_factory=dict, repr=False)               # group_id -> PositionGroup
+    # Set when a filled position may be untracked (its group could not be built or joined). No new entries while set.
+    halted: str | None = field(default=None, repr=False)
+    on_halt: Callable[[str], Any] | None = None     # persists the halt (live: the KILL switch); may be async
     fills: dict = field(default_factory=dict, repr=False)                # ticket -> broker fill of a group close (A10)
     # Open-position count for the order-count check (audit 2026-12-16). Read from the broker once per run, then counted
     # up by each fill booked in this run. Any doubt clears it, so the next check reads the broker again.
@@ -106,7 +109,20 @@ class Bot:
         self._open_known = False
         self._open_count = None
 
+    async def halt(self, reason: str) -> None:
+        """Stop new entries until the process is restarted and the halt is cleared. The first reason is kept."""
+        if self.halted is None:
+            self.halted = reason
+        log.critical("entries halted: %s", reason)
+        if self.on_halt:
+            try:
+                await _maybe_await(self.on_halt(reason))
+            except Exception as e:              # the in-process halt above still holds
+                log.critical("halt could not be persisted: %s", e)
+
     async def _place(self, rec: dict) -> dict:
+        if self.halted:
+            return {**rec, "executed": False, "why": f"entries halted: {self.halted}"}
         if self.gate:
             ok, why = self.gate(rec)
             if not ok:
@@ -186,9 +202,10 @@ class Bot:
                 group.add_fill(ticket=int(res["ticket"]), lots=filled["lots"], price=float(price),
                                stop=rec.get("sl"))                                  # audit A6: the broker stop
                 filled["group_id"] = group.group_id
-        except Exception as e:                  # the position exists: report, the group check catches it
+        except Exception as e:                  # the position exists but is untracked: report and halt entries
             log.critical("fill %s not added to its group: %s", res.get("ticket"), e)
             filled["group_error"] = f"{type(e).__name__}: {e}"
+            await self.halt(f"fill {res.get('ticket')} not in a group: {type(e).__name__}: {e}")
         return filled
 
     async def _release(self, keys: list[str]) -> None:
@@ -289,6 +306,8 @@ class Bot:
     async def run_once(self, candle_cache: CandleCache | None = None) -> list[dict]:
         """candle_cache: the cycle's shared fetches (see CandleCache). None = a cache for this call only."""
         results: list[dict] = []
+        if self.halted:                          # an untracked position exists: no entries this run
+            return [{"halted": self.halted}]
         cache = CandleCache() if candle_cache is None else candle_cache
         for s in self.strategies:
             skey = f"{s.name}|{getattr(s, 'entry_index', None)}|{s.symbol.name}"

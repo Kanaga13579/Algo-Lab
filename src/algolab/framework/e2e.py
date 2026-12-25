@@ -46,7 +46,9 @@ def cost_model(symbols: list[str]) -> tuple[dict[str, float], float]:
     uses (audit M1). The configured spread is for 4-decimal pairs; JPY pairs are scaled by 100 (pip 0.01)."""
     costs = json.loads((ROOT / "config" / "backtest.json").read_text())["costs"]
     base = float(costs["spread"])
-    spreads = {s: base * 100 if s.endswith("JPY") else base for s in symbols}
+    # The USD conversion pairs need a spread too: the sizing and P&L conversion read their quotes (2026-12-24).
+    spread_for = list(symbols) + [c for c in conversion_symbols(symbols) if c not in symbols]
+    spreads = {s: base * 100 if s.endswith("JPY") else base for s in spread_for}
     return spreads, float(costs["commission_per_lot"])
 START = {"EURUSD": (1.10, 0.0004), "GBPUSD": (1.27, 0.0005), "USDJPY": (150.0, 0.06), "EURJPY": (165.0, 0.07)}
 KNOWN_REASONS = {"SL", "TRAIL", "TP", "DISASTER", "HTF", "PROP", "WEEKEND", "CLOSE", "EOD", "BROKER_CLOSE", "TIME"}
@@ -150,6 +152,13 @@ def build_window(symbols: list[str], bars: int, seed: int, data_dir: Path | None
                 per[s][tf] = df.loc[index] if tf == clock else df[df.index <= end]
         source = f"CSV in {data_dir}"
     else:
+        if data_dir is not None:
+            # Fail closed (2026-12-24): a replay given a data folder never silently becomes a random walk. Synthetic
+            # data is only used when no folder is given at all (tests, or the CLI's explicit --synthetic).
+            missing = sorted({tf_file(data_dir, s, tf).name for s in loaded for tf in tfs
+                              if not tf_file(data_dir, s, tf).exists()})
+            raise FileNotFoundError(f"real data missing in {data_dir}: {missing[:8]} (fail closed; "
+                                    f"use --synthetic for a wiring-only run)")
         per = {s: synthetic(s, bars, seed, tfs) for s in loaded}
         index = per[loaded[0]][clock].index
         source = "SYNTHETIC random walk (not market data; proves wiring only)"
@@ -367,6 +376,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bars", type=int, default=6000, help="M5 bars per symbol (synthetic only)")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--data-dir", default=str(ROOT / "data"))
+    ap.add_argument("--synthetic", action="store_true",
+                    help="wiring-only run on a random walk (not market data). Without it a missing CSV fails.")
     ap.add_argument("--no-prop", action="store_true", help="run without prop rules")
     ap.add_argument("--balance", type=float, default=10000.0)
     ap.add_argument("--out", default=str(ROOT / "reports" / "e2e"))
@@ -378,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     from algolab.backtest.validate import SEQ_TYPES            # local import: validate imports this module
     types = tuple(t.strip() for t in args.types.split(",") if t.strip()) or tuple(SEQ_TYPES)
     rep = run_e2e([s.strip() for s in args.symbols.split(",") if s.strip()], bars=args.bars,
-                  seed=args.seed, data_dir=Path(args.data_dir), strategy_types=types,
+                  seed=args.seed, data_dir=None if args.synthetic else Path(args.data_dir), strategy_types=types,
                   prop_enabled=not args.no_prop, balance=args.balance, out_dir=Path(args.out))
     print(f"data: {rep['data']}  bars: {rep['bars']}  symbols: {', '.join(rep['symbols'])}")
     print(f"profile: {rep['profile']}  prop final: {rep['prop_final']}")

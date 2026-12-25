@@ -101,7 +101,13 @@ def windows(cfg: dict) -> dict[str, tuple]:
 
 def window_data(symbols: list[str], tfs: tuple[str, ...], window: tuple[float, float], warm: int,
                 data_dir: Path | None, allow_synthetic: bool, synthetic_bars: int, seed: int) -> WindowData:
-    w = build_window(symbols, synthetic_bars, seed, data_dir, tfs=tuple(tfs), window=window, warm=warm)
+    try:
+        w = build_window(symbols, synthetic_bars, seed, data_dir, tfs=tuple(tfs), window=window, warm=warm)
+    except FileNotFoundError as e:           # build_window fails closed on a missing CSV (2026-12-24)
+        if not allow_synthetic:
+            raise ValueError("autotune needs real history: no CSV files for these symbols in data/ "
+                             "(allow_synthetic is for tests only)") from e
+        w = build_window(symbols, synthetic_bars, seed, None, tfs=tuple(tfs), window=window, warm=warm)
     if w.source.startswith("SYNTHETIC") and not allow_synthetic:
         raise ValueError("autotune needs real history: no CSV files for these symbols in data/ "
                          "(allow_synthetic is for tests only)")

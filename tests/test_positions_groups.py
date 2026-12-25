@@ -24,7 +24,7 @@ def test_group_child_record_keeps_the_group_and_the_volume():
 
 def test_manage_skips_group_children_and_keeps_them_tracked():
     tracked = {"101": positions.new_group_record({"ticket": 101, "symbol": "EURUSD", "lots": 0.08,
-                                                  "group_id": "g1", "fill_price": 1.1}, strategy="seq_ocl")}
+                                                  "group_id": "g1", "fill_price": 1.1, "side": "BUY"}, strategy="seq_ocl")}
     ad = FakeAd(live=[{"ticket": 101, "side": 1}])
     events = asyncio.run(positions.manage(ad, tracked, magic=7, deviation=20))
     assert events == [] and "101" in tracked
