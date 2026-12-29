@@ -46,7 +46,7 @@ def setup_touch_from(mtf: pd.DataFrame, kind: str, end: int) -> Optional[int]:
     start = _fail_start(mtf, kind, end)
     if start is None:
         return None
-    tf = P.fail_touch_from(mtf, end=end, start=start)
+    tf = P.fail_touch_from(mtf, end=end, start=start, body_required=(kind == "egpattern_body"))
     if tf is None or tf >= len(mtf):
         return None
     return tf
@@ -58,7 +58,10 @@ def newest_setup(mtf: pd.DataFrame, kind: str) -> Optional[tuple]:
     mo, _, _, mc = _arrays(mtf)
     n_m = len(mtf) - 1
     if kind in ("egpattern_open", "egpattern_body"):
-        j = next((i for i in range(n_m - 1, 0, -1) if P.is_red_green_engulf(mtf, i)), None)
+        if kind == "egpattern_open":
+            j = next((i for i in range(n_m - 1, 0, -1) if P.is_red_green_engulf(mtf, i)), None)
+        else:
+            j = next((i for i in range(n_m - 1, 0, -1) if P.is_sell_engulf_bar(mtf, i)), None)
         if j is None:
             return None
         if kind == "egpattern_open":
@@ -82,10 +85,12 @@ def newest_setup(mtf: pd.DataFrame, kind: str) -> Optional[tuple]:
 def mtf_conservative(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
     """Conservative level of the MTF setup that ends at candle `end` (rules section 4.1)."""
     mo, _, _, mc = _arrays(mtf)
-    if kind in ("egpattern_open", "egpattern_body"):
+    if kind == "egpattern_open":
         return float(min(mo[end - 1], mc[end - 1], mo[end], mc[end]))
+    if kind == "egpattern_body":
+        return float(mo[end - 1])                 # guide: open of the green candle of the sell engulf
     if kind == "ocl_top":
-        return float(mo[end - 1])
+        return float(mo[end - 1])                 # open of C2
     if kind == "ocl_key":
         ocl = P.ocl_rrg(mtf, end)                 # same definition as the HTF and LTF OCL: lowest body bottom
         return None if ocl is None else float(ocl["conservative"])

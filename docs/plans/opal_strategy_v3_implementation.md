@@ -1,6 +1,6 @@
 # Opal Lab Strategy Guide FINAL v3: implementation plan
 
-Status: IN PROGRESS. Phase 1 done on branch `opal-strategy-v3`. Nothing merged to `main`. No live setting changed.
+Status: IN PROGRESS (WIP). Phase 1 done. Phase 2 wired but 9 old tests still encode buy-shaped fixtures and fail (see section 9). Phases 3, 4, 6 not started. Nothing merged to `main`. No live setting changed.
 
 ## 1. Goal
 
@@ -70,10 +70,10 @@ After Phase 1: same 7 failures, 2124 passed (+10 new tests). No regressions.
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Pure sell-shape detectors (`seq/sell_shapes.py`), tests (`tests/test_sell_shapes.py`). Not wired. | Done |
-| 2 | Wire sell-fail detectors into `newest_setup`, `setup_low`, `mtf_conservative`, `setup_touch_from`, `ltf_patterns`. Remove OCL body conditions (D1). Engulf-fail confirm keeps body rule. | Not started |
+| 2 | Wire sell-fail detectors into `newest_setup`, `setup_low`, `mtf_conservative`, `setup_touch_from`, `ltf_patterns`. Remove OCL body conditions (D1). Engulf-fail confirm keeps body rule. | WIP: wired, 9 tests pending fixture rewrite (section 9) |
 | 3 | Stop anchors per guide (strategy 2 candle-before-green low; strategies 4 and 5 pattern-to-invalidation low). Thread the anchor through `ladder_feed`, `book`, `broker_stop`, `sizing_stop`. | Not started |
 | 4 | Renames (D2) with alias map in `strategies.py` and config loading. | Not started |
-| 5 | Update the two tests that encode old behaviour, after owner review. | Not started |
+| 5 | Rewrite the 9 buy-shaped fixtures and their expected levels to the sell shape (mirror of the buy fixture). | Not started |
 | 6 | Replay and validation on real history (data required; not available in the sandbox). Demo run. | Not started |
 
 Phases 2 to 4 change how the fail strategies detect and trade. They must not merge until phase 6 passes and the owner
@@ -92,3 +92,26 @@ approves. Phase 2 also needs the replay gate, which needs real M5, M15 and H1 CS
 
 - Q3, Q5 as above.
 - Should the enabled seq_engulfing and the framework `enabled: true` be turned off on main? (Owner decision.)
+
+## 9. Phase 2 state (WIP)
+
+Changed on this branch:
+- `patterns.py`: `ocl_fail_top` and `ocl_fail_bottom_level` use the guide's sell OCL (`sell_shapes.sell_ocl_levels`).
+  No body condition. `fail_touch_from(body_required=...)`: OCL fails pass False; engulf fail keeps True.
+  `ltf_patterns`: OCL fail LTF key = C2 open, conservative = lowest body bottom (guide LTF rule).
+- `sequence.py`: `egpattern_body` setup uses the sell engulf (`is_sell_engulf_bar`); its conservative = green candle
+  open. OCL fails use the same touch rule.
+- `cycle.py`: `setup_low` for OCL fails uses C1 = end-2 (sell OCL is 3 candles).
+
+Tests now failing (all use buy-shaped fixtures; mirroring a buy OCL around the price axis gives the sell OCL):
+- test_seq_funnel::test_sell_fail_bottom_is_an_ltf_candidate_once_confirmed
+- test_seq_ladder_feed::test_small_account_with_a_wide_htf_stop_places_nothing
+- test_seq_patterns::test_fail_top_level_is_highest_body_top_of_the_pattern
+- test_seq_patterns::test_pending_fail_candidate_cannot_touch_until_its_confirm_candle (was already failing)
+- test_seq_patterns::test_fail_bottom_level_is_lowest_body_bottom_from_c1_to_the_breakout
+- test_seq_sequence::test_trigger_per_setup_kind[egpattern_body-1.096], [ocl_top-1.096], [ocl_bottom-1.096]
+- test_seq_sequence::test_conservative_level_follows_the_setup_kind
+- test_seq_strategies::test_all_five_are_disabled_in_the_framework_config (was already failing; config issue)
+
+Not yet done: stop anchors (phase 3) and renames (phase 4). The ladder still sizes with the HTF low, so the
+bottom strategy still has no HTF low and still cannot size (finding 6). Phase 2 alone does not fix that.

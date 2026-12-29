@@ -172,34 +172,41 @@ def all_bodies_over_half(df: pd.DataFrame, start: int, end: int) -> bool:
     return all(_body_over_half(o, h, l, c, k) for k in range(start, end + 1))
 
 
+def _sell_ocl_fail(df: pd.DataFrame, last: int) -> Optional[dict]:
+    """The guide's sell OCL (C1 green, C2 green, C3 red closing below C2 open) completed on `last`, with its
+    start and levels. No body condition (guide D1). Lazy import: sell_shapes imports this module's helpers."""
+    from algolab.framework.strategies.seq import sell_shapes as SS
+    lv = SS.sell_ocl_levels(df, last)
+    if lv is None:
+        return None
+    base = {"break": "3-candle", "key_level": lv["conservative_top"], "conservative": lv["conservative_top"],
+            "trigger_index": last}
+    return {**_with_span(base, last), "top_level": lv["top_level"], "bottom_level": lv["bottom_level"]}
+
+
 def ocl_fail_top(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell-fail top: a 3- or 4-candle OCL whose C1..C3 bodies are all over 50 %.
-    Level = highest body top of C1..C3. Conservative = open of the candle before the trigger.
-    Confirmation is checked by fail_touch_from. Returns the OCL dict plus level, or None."""
-    ocl = ocl_rrg(df, last)
+    """Sell-OCL fail, TOP level: the guide's sell OCL. Level = highest body top of C1..C3.
+    Conservative = open of C2. Confirmation is checked by fail_touch_from. Returns the OCL dict plus level, or None."""
+    ocl = _sell_ocl_fail(df, last)
     if ocl is None:
         return None
-    ocl = _with_span(ocl, last)
-    if not all_bodies_over_half(df, ocl["start"], ocl["start"] + 2):
-        return None
-    mo, _, _, mc = _arrays(df)
-    a = ocl["start"]
-    level = float(max(max(mo[k], mc[k]) for k in range(a, a + 3)))
-    return {**ocl, "level": level, "conservative": float(mo[last - 1])}
+    return {**ocl, "level": ocl["top_level"]}
 
 
 def ocl_fail_bottom_level(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell-fail bottom: a 3- or 4-candle OCL whose bodies from C1 up to the breakout candle are all over 50 %.
-    Single level = lowest body bottom from C1 up to the breakout candle."""
-    ocl = ocl_rrg(df, last)
+    """Sell-OCL fail, BOTTOM level: the guide's sell OCL. Single (conservative) level = lowest body bottom of C1..C3.
+    The pattern-to-invalidation range is taken at confirm time by the caller (phase 3)."""
+    ocl = _sell_ocl_fail(df, last)
     if ocl is None:
         return None
-    ocl = _with_span(ocl, last)
-    if not all_bodies_over_half(df, ocl["start"], last):
-        return None
-    mo, _, _, mc = _arrays(df)
-    a = ocl["start"]
-    return {**ocl, "level": float(min(min(mo[k], mc[k]) for k in range(a, last + 1)))}
+    return {**ocl, "level": ocl["bottom_level"]}
+
+
+def is_sell_engulf_bar(df: pd.DataFrame, i: int) -> bool:
+    """Guide sell engulf completed on bar i: bar i-1 green, bar i red, both bodies over 50 %, bar i closes below the
+    low of bar i-1. Lazy import: sell_shapes imports this module's helpers."""
+    from algolab.framework.strategies.seq import sell_shapes as SS
+    return SS.is_sell_engulf(df, i)
 
 
 def engulf_ltf(df: pd.DataFrame, last: int) -> Optional[dict]:
@@ -213,16 +220,17 @@ def engulf_ltf(df: pd.DataFrame, last: int) -> Optional[dict]:
             "trigger_index": last, "start": a, "pattern_len": 2}
 
 
-def fail_touch_from(df: pd.DataFrame, end: int, start: int) -> Optional[int]:
+def fail_touch_from(df: pd.DataFrame, end: int, start: int, body_required: bool = True) -> Optional[int]:
     """Confirm rule for a fail pattern that ends at candle `end` and starts at `start`.
-    The first close after `end` above the pattern's highest high must be a green candle with a body over 50 %:
-    that is the confirm, and touches count from the next bar. Any other first close voids the pattern (None).
+    The first close after `end` above the pattern's highest high must be a green candle (and, when body_required,
+    a body over 50 %): that is the confirm, and touches count from the next bar. Any other first close voids the
+    pattern (None). OCL fails pass body_required=False (Opal Lab guide D1: no body condition on OCL fails).
     Before any close above the high: pending, returns len(df) + 1 (the level cannot be touched yet)."""
     o, h, l, c = _arrays(df)
     pattern_high = float(max(h[start: end + 1]))
     for k in range(end + 1, len(df)):
         if c[k] > pattern_high:
-            if c[k] > o[k] and _body_over_half(o, h, l, c, k):
+            if c[k] > o[k] and (not body_required or _body_over_half(o, h, l, c, k)):
                 return k + 1
             return None
     return len(df) + 1
@@ -239,12 +247,13 @@ def ltf_patterns(df: pd.DataFrame, last: int) -> list:
     eng = engulf_ltf(df, last)
     if eng is not None:
         out.append({**eng, "touch_from": last + 1})
-    for fail in (ocl_fail_top(df, last), ocl_fail_bottom_level(df, last)):
-        if fail is None:
-            continue
-        touch_from = fail_touch_from(df, end=last, start=fail["start"])
+    fail = _sell_ocl_fail(df, last)
+    if fail is not None:
+        touch_from = fail_touch_from(df, end=last, start=fail["start"], body_required=False)
         if touch_from is not None:
-            out.append({**fail, "key_level": fail["level"], "touch_from": touch_from})
+            # LTF rule (guide): aggressive key = C2 open; conservative = lowest body bottom of the pattern.
+            out.append({**fail, "key_level": fail["key_level"], "conservative": fail["bottom_level"],
+                        "touch_from": touch_from})
     return out
 
 

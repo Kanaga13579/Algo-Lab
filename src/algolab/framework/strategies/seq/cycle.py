@@ -76,10 +76,13 @@ def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
     _, _, ml, _ = _arrays(mtf)
     if kind in ("egpattern_open", "egpattern_body"):
         return float(min(ml[end - 1], ml[end]))
-    ocl = P.ocl_rrg(mtf, end)
-    if ocl is None:
-        return None
-    start = _ocl_start(end, ocl)
+    if kind in ("ocl_top", "ocl_bottom"):
+        start = end - 2                           # the guide's sell OCL is 3 candles: C1 = end-2
+    else:
+        ocl = P.ocl_rrg(mtf, end)
+        if ocl is None:
+            return None
+        start = _ocl_start(end, ocl)
     return float(min(ml[start: end + 1]))
 
 
