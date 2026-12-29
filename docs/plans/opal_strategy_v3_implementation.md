@@ -1,0 +1,94 @@
+# Opal Lab Strategy Guide FINAL v3: implementation plan
+
+Status: IN PROGRESS. Phase 1 done on branch `opal-strategy-v3`. Nothing merged to `main`. No live setting changed.
+
+## 1. Goal
+
+Make the five seq_* strategies match the guide (FINAL v3). Keep `main` and live trading unchanged until
+each phase is tested and validated.
+
+## 2. Findings (gaps between the guide and the code on main)
+
+These were read directly from the repo.
+
+1. **The three sell-fail strategies detect buy-shaped patterns.**
+   - `patterns.py` has one OCL detector, `_ocl_rrg_raw` (C1 red, C2 red, C3 green closing above C2 open). That is
+     the guide's BUY OCL. The sell-fail strategies (`ocl_top`, `ocl_bottom`) are built on it.
+   - `patterns.py` has one engulf detector, `is_red_green_engulf` (red then green). That is the guide's BUY engulf.
+     `egpattern_body` (strategy 2) is built on it.
+   - There is no sell-shape detector anywhere in the seq code. Phase 1 adds one (unwired).
+2. **Body conditions on OCL fails.** `ocl_fail_top` and `ocl_fail_bottom_level` require all bodies over 50 %.
+   `fail_touch_from` requires a green confirm with a body over 50 % for every fail kind. Guide decision D1: no body
+   condition on OCL fails. The engulf fail keeps its body rule.
+3. **LTF key semantics for the OCL fail.** `ltf_patterns` sets the LTF key to the fail's MTF level (highest body top).
+   Guide: LTF aggressive key = C2 open of the LTF pattern; LTF conservative = lowest body of the LTF pattern.
+4. **Engulf fail conservative level.** `mtf_conservative` for `egpattern_body` is the lowest body bottom of the two
+   candles. Guide: conservative = open of the green candle of the sell engulf.
+5. **Stops.** Every seq order uses `broker_stop(entry, htf_low)` and the ladder sizes with `sizing_stop(... htf_low)`.
+   Guide: strategy 2 stop = low of the candle one before the green candle; strategies 4 and 5 stop = lowest low from
+   the pattern to the invalidation candle. The HTF low is not the anchor for these.
+6. **Bottom strategy has no HTF low.** `ocl_bottom` is in `NO_SWEEP_KINDS`, so `htf_low` is None. The ladder then
+   cannot size it (`sizing_stop` returns None). With the guide's stop, this is fixed by using the pattern stop anchor.
+7. **Names.** Registry classes and `config/framework.json` use `seq_engulfing`, `seq_engulfing_fail`, `seq_ocl`,
+   `seq_ocl_sell_fail_top`, `seq_ocl_sell_fail_bottom`. Decision D2: rename, with aliases so configs keep working.
+8. **Side.** Every seq signal is `"side": "BUY"` (`strategies.py`). SELL is not implemented (deferred; Q3).
+
+## 3. Safety findings on main (not changed in this work)
+
+- `config/framework.json` has top-level `"enabled": true`, and `seq_engulfing` has `"enabled": true`.
+  `CLAUDE.md` rule 3 says the framework stays off until backtest and e2e replay pass.
+  `tests/test_seq_strategies.py::test_all_five_are_disabled_in_the_framework_config` expects all five disabled and
+  fails on main. Owner decision needed before any change to these flags.
+- `seq_engulfing` (buy engulf) is the only enabled seq strategy in config. Its gates (validation, prop rules) still
+  apply, but this must be confirmed by the owner.
+
+## 4. Test baseline
+
+On `main`, before any change: 7 failed, 2114 passed, 4 skipped.
+
+| Test | Cause |
+|---|---|
+| test_autotune.py (4 tests) | `optuna` not installed in the sandbox (environment) |
+| test_replay_fixed_seed_output.py | not investigated |
+| test_seq_patterns.py::test_pending_fail_candidate_cannot_touch_until_its_confirm_candle | the test expects 1 fail candidate, gets 2 (buy-shaped fail detectors) |
+| test_seq_strategies.py::test_all_five_are_disabled_in_the_framework_config | `seq_engulfing` enabled in config (finding 3) |
+
+After Phase 1: same 7 failures, 2124 passed (+10 new tests). No regressions.
+
+## 5. Decisions (from the owner)
+
+- D1: remove the body condition from OCL fails. Engulf fail keeps its body rule.
+- D2: rename to the new names, with aliases.
+- D3: strategy 2 stop = low of the candle one before the green candle.
+- D4: strategy 5 does not require an HTF sweep. Single MTF level (lowest body bottom), treated as conservative.
+  The HTF and LTF cycles otherwise follow the other strategies.
+- Q3 (buy OCL fails to sell): deferred. Needs the owner's C1/C2/C3 rules, the level type, conservative and stop.
+- Q5 (enabled and validated status): open, see section 3.
+
+## 6. Phases
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Pure sell-shape detectors (`seq/sell_shapes.py`), tests (`tests/test_sell_shapes.py`). Not wired. | Done |
+| 2 | Wire sell-fail detectors into `newest_setup`, `setup_low`, `mtf_conservative`, `setup_touch_from`, `ltf_patterns`. Remove OCL body conditions (D1). Engulf-fail confirm keeps body rule. | Not started |
+| 3 | Stop anchors per guide (strategy 2 candle-before-green low; strategies 4 and 5 pattern-to-invalidation low). Thread the anchor through `ladder_feed`, `book`, `broker_stop`, `sizing_stop`. | Not started |
+| 4 | Renames (D2) with alias map in `strategies.py` and config loading. | Not started |
+| 5 | Update the two tests that encode old behaviour, after owner review. | Not started |
+| 6 | Replay and validation on real history (data required; not available in the sandbox). Demo run. | Not started |
+
+Phases 2 to 4 change how the fail strategies detect and trade. They must not merge until phase 6 passes and the owner
+approves. Phase 2 also needs the replay gate, which needs real M5, M15 and H1 CSVs.
+
+## 7. Risks
+
+- Phase 2 changes trade counts for the fail strategies. Replay results from before the change will not match after it.
+- Stop anchors change position size. The ladder budget and per-order cap must still apply.
+- The engine recomputes detection on every replay call. The new sell detectors have no memo yet, so replay time may
+  rise. Add the memo (as for `ocl_rrg`) before phase 2 is merged.
+- The BOTTOM level is taken over the pattern only (C1..C3). The guide also includes candles between C3 and the
+  invalidation candle. Phase 2 must add those.
+
+## 8. Open questions
+
+- Q3, Q5 as above.
+- Should the enabled seq_engulfing and the framework `enabled: true` be turned off on main? (Owner decision.)

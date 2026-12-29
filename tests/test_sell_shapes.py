@@ -1,0 +1,90 @@
+"""Sell-side shapes (Opal Lab Strategy Guide FINAL v3). Numbers are the guide's reference chart values."""
+import pandas as pd
+import pytest
+
+from algolab.framework.strategies.seq import sell_shapes as S
+
+
+def frame(rows):
+    """rows: (open, high, low, close) per bar."""
+    idx = pd.date_range("2026-01-01", periods=len(rows), freq="4h")
+    return pd.DataFrame(rows, index=idx, columns=["open", "high", "low", "close"])
+
+
+# Reference sell OCL: C1 green, C2 green, C3 red closing below C2 open (154.552).
+SELL_OCL = [
+    (154.600, 155.00, 154.40, 154.914),   # C1 green
+    (154.552, 154.85, 154.50, 154.80),    # C2 green, open 154.552
+    (154.80, 154.85, 154.45, 154.48),     # C3 red, closes 154.48 < 154.552
+]
+
+
+def test_sell_ocl_detected_on_reference_shape():
+    df = frame(SELL_OCL)
+    assert S.sell_ocl(df, 2) is not None
+    assert S.sell_ocl(df, 2)["key_level"] == pytest.approx(154.552)
+
+
+def test_sell_ocl_reference_levels():
+    lv = S.sell_ocl_levels(frame(SELL_OCL), 2)
+    assert lv["top_level"] == pytest.approx(154.914)        # highest body top
+    assert lv["bottom_level"] == pytest.approx(154.48)      # lowest body bottom
+    assert lv["conservative_top"] == pytest.approx(154.552)  # C2 open
+    assert lv["pattern_high"] == pytest.approx(155.00)
+    assert lv["pattern_low"] == pytest.approx(154.40)
+    assert lv["c1_low"] == pytest.approx(154.40)
+
+
+def test_sell_ocl_has_no_body_condition():
+    # C1 with a tiny body (doji-like) still qualifies: the guide has no body condition on OCL fails.
+    rows = [(154.900, 155.00, 154.40, 154.910),           # body 0.01 of range 0.6
+            (154.552, 154.85, 154.50, 154.80),
+            (154.80, 154.85, 154.45, 154.48)]
+    assert S.sell_ocl(frame(rows), 2) is not None
+
+
+def test_buy_ocl_is_not_a_sell_ocl():
+    # Buy OCL: C1 red, C2 red, C3 green closing above C2 open. Must NOT be read as a sell OCL.
+    buy = [(155.00, 155.05, 154.40, 154.50), (154.50, 154.55, 154.10, 154.20), (154.20, 154.80, 154.15, 154.70)]
+    assert S.sell_ocl(frame(buy), 2) is None
+
+
+def test_sell_ocl_needs_c3_close_below_c2_open():
+    rows = [SELL_OCL[0], SELL_OCL[1], (154.80, 154.90, 154.60, 154.60)]   # C3 closes above 154.552
+    assert S.sell_ocl(frame(rows), 2) is None
+
+
+def test_invalidation_for_ocl_is_green_close_above_pattern_high_without_body():
+    df = frame(SELL_OCL + [(154.95, 155.25, 154.90, 155.15)])          # green, close above 155.00
+    assert S.invalidated(df, 3, pattern_high=155.00, engulf=False)
+    # Small-body green candle still invalidates an OCL (no body condition).
+    small = frame(SELL_OCL + [(155.10, 155.20, 155.00, 155.12)])
+    assert S.invalidated(small, 3, pattern_high=155.00, engulf=False)
+
+
+def test_invalidation_for_engulf_needs_body_over_half():
+    df = frame(SELL_OCL + [(155.10, 155.20, 155.00, 155.12)])          # body 0.02 of 0.2 range
+    assert not S.invalidated(df, 3, pattern_high=155.00, engulf=True)
+    good = frame(SELL_OCL + [(154.95, 155.25, 154.90, 155.15)])        # body 0.2 of 0.35 range
+    assert S.invalidated(good, 3, pattern_high=155.00, engulf=True)
+
+
+def test_red_candle_is_not_an_invalidation():
+    df = frame(SELL_OCL + [(155.10, 155.20, 154.90, 154.95)])
+    assert not S.invalidated(df, 3, pattern_high=155.00, engulf=False)
+
+
+def test_sell_engulf_reference():
+    # Green (154.552 -> 154.914), then red closing below the green's low (154.50).
+    rows = [(154.00, 154.30, 153.90, 154.20),
+            (154.552, 155.00, 154.50, 154.914),
+            (154.914, 154.97, 154.33, 154.36)]
+    df = frame(rows)
+    assert S.is_sell_engulf(df, 2)
+    assert not S.is_sell_engulf(df, 1)
+
+
+def test_buy_engulf_is_not_a_sell_engulf():
+    rows = [(154.914, 154.97, 154.33, 154.36),            # red
+            (154.30, 155.00, 154.25, 154.95)]             # green closes above the red high
+    assert not S.is_sell_engulf(frame(rows), 1)
