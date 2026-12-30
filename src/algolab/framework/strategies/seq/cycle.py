@@ -294,6 +294,9 @@ def _stop_anchor_raw(kind: str, mtf: pd.DataFrame) -> Optional[float]:
     if kind == "egpattern_body":
         k = end - 2
         return float(ml[k]) if k >= 0 else None
+    if kind == "ocl_top":
+        k = confirm - 1                           # owner table: low of the candle one before the green (confirm) candle
+        return float(ml[k]) if k >= 0 else None
     from algolab.framework.strategies.seq import sell_shapes as SS
     ocl = SS.sell_ocl(mtf, end, SS.SELL_MTF_BREAKS)
     if ocl is None:

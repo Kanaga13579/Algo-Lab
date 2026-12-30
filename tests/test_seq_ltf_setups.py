@@ -41,11 +41,12 @@ def test_engulfing_is_never_an_ltf_setup():
         assert all(o["break"] != "engulf" for o in P.ltf_patterns_for_kind(kind, _frame(engulf), 1))
 
 
-def test_sell_fail_kinds_use_only_the_sell_fail_ocl():
+def test_sell_fail_kinds_use_the_buy_ocl_at_ltf():
+    # Owner table: the sell-fail TOP and BOTTOM LTF setup is the buy OCL 3-/4-candle break.
     sell = [(1.0930, 1.0955, 1.0925, 1.0950),   # C1 green
             (1.0960, 1.0990, 1.0955, 1.0985),   # C2 green, open 1.0960
-            (1.0985, 1.0990, 1.0940, 1.0945)]   # C3 red, closes below 1.0960
+            (1.0985, 1.0990, 1.0940, 1.0945)]   # C3 red, closes below 1.0960 (a sell OCL, not a buy LTF)
     for kind in ("ocl_top", "ocl_bottom"):
-        got = P.ltf_patterns_for_kind(kind, _frame(sell), 2)
-        assert all("bottom_level" in o for o in got)
-        assert [o["break"] for o in P.ltf_patterns_for_kind("ocl_key", _frame(sell), 2)] == []
+        assert P.ltf_patterns_for_kind(kind, _frame(sell), 2) == []      # the sell shape is not an LTF setup
+    for kind in ("ocl_top", "ocl_bottom"):
+        assert [o["break"] for o in P.ltf_patterns_for_kind(kind, _frame(BUY), 2)] == ["3-candle"]

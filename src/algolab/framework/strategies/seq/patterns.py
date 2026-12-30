@@ -268,8 +268,8 @@ LTF_OCL_FOR_KIND = {
     "egpattern_open": "buy_ocl",
     "egpattern_body": "buy_ocl",
     "ocl_key": "buy_ocl",
-    "ocl_top": "sell_fail_ocl",
-    "ocl_bottom": "sell_fail_ocl",
+    "ocl_top": "buy_ocl",          # owner table: the sell-fail strategies take the buy OCL 3-/4-candle break at LTF
+    "ocl_bottom": "buy_ocl",
 }
 
 

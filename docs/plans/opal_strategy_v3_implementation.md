@@ -270,3 +270,25 @@ Once the files are in place, run `item_validate strategy N` for each of the five
 A strategy is enabled only if its record passes with the current fingerprint.
 
 Test state: 1 failed, 2004 passed, 5 skipped. The 1 failure is the fixed-seed replay golden hash, on main already.
+
+
+## 16. Owner table applied (sell-fail TOP and BOTTOM)
+
+| Name | Code name | Setup kind | MTF setup | HTF stage | LTF setup | Stop |
+|---|---|---|---|---|---|---|
+| BUY Engulf | seq_engulfing | egpattern_open | Red then green engulf | HTF swing-low sweep, then HTF OCL | Buy OCL 3- or 4-candle break | HTF low (minus buffer) |
+| Engulf-Fail to BUY | seq_engulfing_fail | egpattern_body | Sell engulf, failed by a green candle | HTF swing-low sweep, then HTF OCL | Buy OCL 3- or 4-candle break | Low of the candle one before the green candle |
+| BUY OCL | seq_ocl | ocl_key | Buy OCL 3- or 4-candle break | HTF swing-low sweep, then HTF OCL | Buy OCL 3- or 4-candle break | HTF low (minus buffer) |
+| Sell-OCL-Fail to BUY, TOP | seq_ocl_sell_fail_top | ocl_top | Sell OCL 3-candle, failed by a green candle | HTF swing-low sweep, then HTF OCL | Buy OCL 3- or 4-candle break | Low of the candle one before the green candle |
+| Sell-OCL-Fail to BUY, BOTTOM | seq_ocl_sell_fail_bottom | ocl_bottom | Sell OCL 3-candle, failed by a green candle | No HTF sweep | Buy OCL 3- or 4-candle break | Lowest low from C1 to the confirm candle |
+
+Code changes:
+- `patterns.LTF_OCL_FOR_KIND`: ocl_top and ocl_bottom now map to buy_ocl (the sell-fail LTF is no longer used).
+- `cycle._stop_anchor_raw`: ocl_top stop = low of confirm-1 (the candle before the green confirm candle).
+  ocl_bottom stop unchanged (lowest low C1 to confirm).
+- Tests: stop anchor top and bottom; sell-kind LTF uses the buy OCL; seq fixtures use the buy OCL LTF for every kind.
+
+Interpretation to confirm: for TOP, "the green candle" = the green confirm (invalidation) candle, so the stop is
+the candle before it. The sell OCL has two green candles (C1, C2); if the owner meant one of those, the stop changes.
+
+Test state: 1 failed, 2004 passed, 5 skipped. The failure is the fixed-seed replay golden hash, on main already.

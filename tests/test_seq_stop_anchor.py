@@ -11,15 +11,16 @@ def test_engulf_fail_stop_is_the_low_of_the_candle_before_the_green_candle():
     assert C.mtf_stop_anchor("egpattern_body", mtf_frame("egpattern_body")) == pytest.approx(FILL_M[2])
 
 
-def test_top_stop_is_the_lowest_low_from_c1_to_the_confirm_candle():
-    # C1 low 1.0990, C2 low 1.1040, C3 low 1.1010, confirm low 1.1065 (fixture row 6).
+def test_top_stop_is_the_low_of_the_candle_before_the_confirm_candle():
+    # Owner table: TOP stop = low of the candle one before the green (confirm) candle. Confirm is fixture row 6,
+    # so the candle before it is row 5 = C3 (low 1.1010).
+    assert C.mtf_stop_anchor("ocl_top", mtf_frame("ocl_top")) == pytest.approx(SELL_C3[2])
+
+
+def test_bottom_stop_is_the_lowest_low_from_c1_to_the_confirm_candle():
+    # Owner table: BOTTOM stop = lowest low from C1 to the confirm candle (C1 1.0990 is the lowest).
     expected = min(SELL_C1[2], SELL_C2[2], SELL_C3[2], 1.1065)
-    assert C.mtf_stop_anchor("ocl_top", mtf_frame("ocl_top")) == pytest.approx(expected)
-
-
-def test_bottom_stop_is_the_same_range_low_as_top():
-    assert C.mtf_stop_anchor("ocl_bottom", mtf_frame("ocl_bottom")) == pytest.approx(
-        C.mtf_stop_anchor("ocl_top", mtf_frame("ocl_top")))
+    assert C.mtf_stop_anchor("ocl_bottom", mtf_frame("ocl_bottom")) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("kind", ["egpattern_open", "ocl_key"])
