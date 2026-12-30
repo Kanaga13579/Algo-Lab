@@ -79,7 +79,7 @@ def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
         return float(min(ml[end - 1], ml[end]))
     if kind in ("ocl_top", "ocl_bottom"):
         from algolab.framework.strategies.seq import sell_shapes as SS
-        ocl = SS.sell_ocl(mtf, end)               # sell OCL: 3-candle (C1 = end-2) or 4-candle (C1 = end-3)
+        ocl = SS.sell_ocl(mtf, end, SS.SELL_MTF_BREAKS)   # MTF setup: 3-candle break only (C1 = end-2)
         if ocl is None:
             return None
         start = ocl["start"]
@@ -295,7 +295,7 @@ def _stop_anchor_raw(kind: str, mtf: pd.DataFrame) -> Optional[float]:
         k = end - 2
         return float(ml[k]) if k >= 0 else None
     from algolab.framework.strategies.seq import sell_shapes as SS
-    ocl = SS.sell_ocl(mtf, end)
+    ocl = SS.sell_ocl(mtf, end, SS.SELL_MTF_BREAKS)
     if ocl is None:
         return None
     return float(min(ml[ocl["start"]: confirm + 1]))

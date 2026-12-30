@@ -230,3 +230,20 @@ Consequences to confirm:
   A targeted sell-fail cycle fixture would restore coverage.
 
 Test state: 2 failed, 1963 passed, 5 skipped. The 2 failures are on main already.
+
+
+## 14. Sell-fail MTF setup: 3-candle break only (owner decision)
+
+Owner: the MTF setup for the sell-fail strategies is the 3-candle break OCL only.
+
+- `sell_shapes.SELL_MTF_BREAKS = ("3-candle",)`; `SELL_LTF_BREAKS = ("3-candle", "4-candle")`.
+- `sell_ocl(df, last, breaks)` and `sell_ocl_levels(df, last, breaks)` take the break list.
+- `patterns.ocl_fail_top` and `ocl_fail_bottom_level` (MTF) use the 3-candle break only.
+- `ltf_patterns` (LTF) keeps the 3- and 4-candle breaks.
+- `cycle.setup_low` and `cycle._stop_anchor_raw` (MTF) use the 3-candle break only.
+- Tests: `tests/test_sell_shapes.py` (MTF rejects the 4-candle shape; LTF default accepts it).
+
+Not changed (open question): the buy OCL MTF (`seq_ocl`) still accepts the 3- and 4-candle breaks. Owner to say whether
+it should also be 3-candle only. Changing it changes the buy strategy's behaviour.
+
+Test state: 2 failed, 2001 passed, 5 skipped. The 2 failures are on main already.

@@ -41,7 +41,11 @@ def is_sell_engulf(df: pd.DataFrame, i: int) -> bool:
                 and c[i] < l[i - 1])
 
 
-def sell_ocl(df: pd.DataFrame, last: int) -> Optional[dict]:
+SELL_LTF_BREAKS = ("3-candle", "4-candle")     # owner: LTF setups use the 3-candle and 4-candle breaks
+SELL_MTF_BREAKS = ("3-candle",)                # owner: MTF setup uses the 3-candle break only
+
+
+def sell_ocl(df: pd.DataFrame, last: int, breaks=SELL_LTF_BREAKS) -> Optional[dict]:
     """Sell OCL whose trigger candle is bar `last`. Mirror of the buy OCL (patterns.ocl_rrg), with the 5-candle break
     left out (owner: LTF and sell-fail setups use the 3-candle and 4-candle breaks only):
       3-candle: C1 green, C2 green, C3 red closing below C2's open (C3 = last). Key = C2 open.
@@ -56,17 +60,17 @@ def sell_ocl(df: pd.DataFrame, last: int) -> Optional[dict]:
         return bool(c[a] > o[a] and c[a + 1] > o[a + 1] and c[a + 2] < o[a + 2])
 
     a = last - 2                                            # 3-candle: C3 = last
-    if a >= 0 and gg_r(a) and c[last] < o[a + 1]:
+    if "3-candle" in breaks and a >= 0 and gg_r(a) and c[last] < o[a + 1]:
         return {"break": "3-candle", "start": a, "pattern_len": 3, "key_level": float(o[a + 1])}
     a = last - 3                                            # 4-candle: C4 = last
-    if a >= 0 and gg_r(a) and not (c[a + 2] < o[a + 1]) and c[last] < o[a + 1]:
+    if "4-candle" in breaks and a >= 0 and gg_r(a) and not (c[a + 2] < o[a + 1]) and c[last] < o[a + 1]:
         return {"break": "4-candle", "start": a, "pattern_len": 3, "key_level": float(c[a + 2])}
     return None
 
 
-def sell_ocl_levels(df: pd.DataFrame, last: int) -> Optional[dict]:
+def sell_ocl_levels(df: pd.DataFrame, last: int, breaks=SELL_LTF_BREAKS) -> Optional[dict]:
     """Levels of the sell OCL completed on `last` (C1..C3). None when there is no sell OCL there."""
-    ocl = sell_ocl(df, last)
+    ocl = sell_ocl(df, last, breaks)
     if ocl is None:
         return None
     o, h, l, c = _arrays(df)

@@ -115,3 +115,20 @@ def test_four_candle_is_not_used_when_c3_breaks():
             (1.105, 1.106, 1.095, 1.096), (1.094, 1.095, 1.090, 1.091)]
     got = S.sell_ocl(frame(rows), 3)
     assert got is None or got["break"] == "3-candle"
+
+
+def test_mtf_sell_setup_is_three_candle_only():
+    # The 4-candle sell shape is not an MTF setup (owner): ocl_fail_top / ocl_fail_bottom_level reject it.
+    from algolab.framework.strategies.seq import patterns as P
+    rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
+            (1.105, 1.108, 1.101, 1.102), (1.101, 1.103, 1.095, 1.098)]
+    df = frame(rows)
+    assert S.sell_ocl(df, 3) is not None                                    # LTF default still sees it
+    assert S.sell_ocl(df, 3, S.SELL_MTF_BREAKS) is None                     # MTF: no 4-candle
+    assert P.ocl_fail_top(df, 3) is None
+    assert P.ocl_fail_bottom_level(df, 3) is None
+
+
+def test_mtf_sell_setup_three_candle_is_still_an_mtf_setup():
+    from algolab.framework.strategies.seq import patterns as P
+    assert P.ocl_fail_top(frame(SELL_OCL), 2) is not None
