@@ -59,11 +59,21 @@ def htf_frame(sweep=True):
     return frame(rows, [60 * k for k in range(4)])
 
 
-def ltf_frame(stale=False, no_engulf=False):
+def ltf_frame(stale=False, no_engulf=False, kind="egpattern_open"):
+    """LTF series. The setup kind decides the LTF pattern (guide: the LTF setup is an OCL pattern only):
+    buy kinds -> buy OCL (C1 red, C2 red, C3 green above C2 open); sell-fail kinds -> sell OCL (green, green,
+    red below C2 open, then a green confirm). Each has its key (C2 open) at 1.0960, touched on bar 29."""
     rows = [(1.0990, 1.1000, 1.0980, 1.0995)] * 30
     if not no_engulf:
-        rows[26] = (1.0960, 1.0975, 1.0930, 1.0935)                # red, key = open 1.0960
-        rows[27] = (1.0930, 1.0990, 1.0925, 1.0985)                # green engulf closes above 1.0975
+        if kind in ("ocl_top", "ocl_bottom"):
+            rows[24] = (1.0930, 1.0955, 1.0925, 1.0950)            # C1 green
+            rows[25] = (1.0960, 1.0990, 1.0955, 1.0985)            # C2 green, open 1.0960 (key)
+            rows[26] = (1.0985, 1.0990, 1.0940, 1.0945)            # C3 red, closes below 1.0960
+            rows[27] = (1.0950, 1.1000, 1.0945, 1.0995)            # green confirm above pattern high 1.0990
+        else:
+            rows[24] = (1.1000, 1.1005, 1.0970, 1.0980)            # C1 red
+            rows[25] = (1.0960, 1.0975, 1.0930, 1.0935)            # C2 red, open 1.0960 (key)
+            rows[26] = (1.0930, 1.0990, 1.0925, 1.0985)            # C3 green, closes above 1.0960
     rows[28] = (1.0985, 1.1000, 1.0980, 1.0995) if not stale else (1.0985, 1.1000, 1.0950, 1.0995)
     rows[29] = (1.0990, 1.1000, 1.0950, 1.0970) if not stale else (1.0990, 1.1000, 1.0980, 1.0995)
     return frame(rows, [5 * k for k in range(30)])

@@ -9,7 +9,7 @@ from seq_fixtures import (C2, FILL_M, KIND_CASES, RED_A, GREEN_B, SELL_C2, T0, f
 
 @pytest.mark.parametrize("kind,entry", KIND_CASES)
 def test_trigger_per_setup_kind(kind, entry):
-    got = Q.evaluate(kind, mtf_frame(kind), htf_frame(), ltf_frame(), fresh=True)
+    got = Q.evaluate(kind, mtf_frame(kind), htf_frame(), ltf_frame(kind=kind), fresh=True)
     assert got is not None, f"{kind} should trigger"
     assert got["entry"] == pytest.approx(entry)
     assert got["trigger_time"] == T0 + pd.Timedelta(minutes=145)
@@ -18,9 +18,9 @@ def test_trigger_per_setup_kind(kind, entry):
 def test_conservative_level_follows_the_setup_kind():
     eng = Q.evaluate("egpattern_open", mtf_frame("egpattern_open"), htf_frame(), ltf_frame())
     assert eng["conservative"] == pytest.approx(min(1.1000, 1.0900, 1.0890, 1.1060))  # lowest body bottom
-    top = Q.evaluate("ocl_top", mtf_frame("ocl_top"), htf_frame(), ltf_frame())
+    top = Q.evaluate("ocl_top", mtf_frame("ocl_top"), htf_frame(), ltf_frame(kind="ocl_top"))
     assert top["conservative"] == pytest.approx(SELL_C2[0])                            # C2 open (guide sell OCL)
-    bottom = Q.evaluate("ocl_bottom", mtf_frame("ocl_bottom"), htf_frame(), ltf_frame())
+    bottom = Q.evaluate("ocl_bottom", mtf_frame("ocl_bottom"), htf_frame(), ltf_frame(kind="ocl_bottom"))
     assert bottom["conservative"] is None                                             # single level
 
 

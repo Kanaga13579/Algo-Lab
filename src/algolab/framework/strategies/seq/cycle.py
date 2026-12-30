@@ -178,7 +178,8 @@ def mtf_cons_touch_time(kind: str, mtf: pd.DataFrame, touch_time, mtf_inval_time
     return None
 
 
-def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time, tree: list):
+def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_inval_time, tree: list,
+             kind: str):
     """LTF OCL loop after after_time. Returns (status, end_time, paused, events). Tree events are appended to tree."""
     _, lh, ll, lc = _arrays(ltf)
     n_l = len(ltf) - 1
@@ -224,7 +225,7 @@ def ltf_loop(ltf: pd.DataFrame, after_time, htf_low: float, htf_inval_time, mtf_
                 events.append(("aggressive", cur["id"], cur["agg"], t))
                 tree.append(("ltf_agg_touch", cur["id"], t))
                 continue
-            found = P.ltf_patterns(ltf, k)
+            found = P.ltf_patterns_for_kind(kind, ltf, k)
             formed = [o for o in found if prev_low is None or o["key_level"] < prev_low]
             if k == n_l and len(formed) < len(found):
                 F.hit("ltf_duplicate_or_cooldown_blocked")   # newest bar: a pattern cut by the cooldown below prev_low
@@ -370,7 +371,7 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         if cons_t is not None:
             tree_events.append(("htf_cons_touch", cons_t))
         ltf_tree: list = []
-        status, _, _, events = ltf_loop(ltf, key_time, low, inval_time, mtf_inval_time, ltf_tree)
+        status, _, _, events = ltf_loop(ltf, key_time, low, inval_time, mtf_inval_time, ltf_tree, kind)
         tree_events.extend(ltf_tree)
         cycles.append(Cycle(status=status, htf_low=low, htf_key_time=key_time, events=events))
         if status != "htf_invalidated":

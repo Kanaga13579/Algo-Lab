@@ -136,7 +136,7 @@ def evaluate(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame,
     for m in range(n_l, 1, -1):
         if ltf.index[m] < sweep_time:
             break
-        for pat in P.ltf_patterns(ltf, m):
+        for pat in P.ltf_patterns_for_kind(kind, ltf, m):
             key = pat["key_level"]
             touches = [p for p in range(max(m + 1, pat["touch_from"]), n_l + 1) if ll[p] <= key <= lh[p]]
             if not touches:

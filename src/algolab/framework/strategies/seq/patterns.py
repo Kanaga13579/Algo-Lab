@@ -257,6 +257,35 @@ def ltf_patterns(df: pd.DataFrame, last: int) -> list:
     return out
 
 
+# Owner decision (Opal Lab guide): the LTF setup is an OCL pattern only, for every strategy.
+#   buy strategies (egpattern_open, egpattern_body, ocl_key): the buy OCL (red, red, green closing above C2 open).
+#   sell-fail strategies (ocl_top, ocl_bottom): the sell-OCL fail (the LTF rule of the guide).
+# LTF engulfing candidates are never used by any strategy.
+# Owner decision: the LTF buy setups are the 3-candle break OCL and the 4-candle break OCL only.
+# The 5-candle break and the engulfing are not LTF setups.
+LTF_BUY_BREAKS = ("3-candle", "4-candle")
+LTF_OCL_FOR_KIND = {
+    "egpattern_open": "buy_ocl",
+    "egpattern_body": "buy_ocl",
+    "ocl_key": "buy_ocl",
+    "ocl_top": "sell_fail_ocl",
+    "ocl_bottom": "sell_fail_ocl",
+}
+
+
+def ltf_patterns_for_kind(kind: str, df: pd.DataFrame, last: int) -> list:
+    """LTF candidates that a setup of this kind may use (see LTF_OCL_FOR_KIND). Engulfing is never included."""
+    want = LTF_OCL_FOR_KIND[kind]
+    out = []
+    for pat in ltf_patterns(df, last):
+        is_sell_fail = "bottom_level" in pat
+        if want == "sell_fail_ocl" and is_sell_fail:
+            out.append(pat)
+        elif want == "buy_ocl" and not is_sell_fail and pat["break"] in LTF_BUY_BREAKS:
+            out.append(pat)
+    return out
+
+
 def _swing_pattern_raw(df: pd.DataFrame, i: int) -> Optional[tuple]:
     """Candle i is part of a break pattern on this timeframe (engulfing, 3- or 4-candle OCL). Returns
     (completion_index, level) for the earliest such break, or None. Level = the low of candle i for an

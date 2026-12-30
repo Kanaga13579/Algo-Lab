@@ -184,3 +184,26 @@ Proposed names (from the owner's D2 decision), for the record:
 - seq_ocl_sell_fail_bottom -> seq_sell_ocl_fail_to_buy_bottom
 
 Test state after phase 4: 2 failed, 1988 passed, 5 skipped. The 2 failures are on `main` already.
+
+
+## 12. LTF setups by kind (owner decision; done on the branch)
+
+Owner decision: the LTF setup is an OCL pattern only, for every strategy. For the buy strategies it is the
+3-candle break OCL and the 4-candle break OCL only (no 5-candle break, no engulfing). For the sell-fail strategies
+it is the sell-OCL fail (3-candle).
+
+What changed:
+- `patterns.py`: `LTF_OCL_FOR_KIND` (kind -> buy_ocl or sell_fail_ocl), `LTF_BUY_BREAKS = ("3-candle", "4-candle")`,
+  `ltf_patterns_for_kind(kind, df, last)`.
+- `sequence.py`: `evaluate` takes LTF candidates with `ltf_patterns_for_kind`, not all of them.
+- `cycle.py`: `ltf_loop(..., kind)` takes the kind and uses the same filter.
+- Tests: `tests/test_seq_ltf_setups.py`. Sequence fixtures give each kind its own LTF pattern (`ltf_frame(kind=...)`).
+
+Note on the working tree: when this step started, the LTF-kind filter was already in the working tree but not
+committed. It was not written in this session. It was reviewed, extended to the 3/4-candle rule, tested and
+committed here.
+
+Effect on live behaviour: `seq_engulfing` (enabled on main) no longer enters on LTF engulfing or 5-candle breaks.
+Its results will change, so replay and validation must be repeated before it runs live.
+
+Test state: 2 failed, 1996 passed, 5 skipped. The 2 failures are on main already.
