@@ -247,3 +247,26 @@ Not changed (open question): the buy OCL MTF (`seq_ocl`) still accepts the 3- an
 it should also be 3-candle only. Changing it changes the buy strategy's behaviour.
 
 Test state: 2 failed, 2001 passed, 5 skipped. The 2 failures are on main already.
+
+
+## 15. Framework off, validation gate, and Phase 6 status
+
+Owner decisions applied:
+- Framework and seq_engulfing disabled in `config/framework.json` (top-level and strategy entry). The reason field
+  now says why: the earlier seq_engulfing pass was for the previous code. The validation fingerprint covers config
+  only, not code, so a code change (LTF setup, MTF setup, stops) does not make an old pass stale automatically.
+  Recommendation: add a hash of the strategy source files to the fingerprint (`validate.config_fingerprint`), so
+  any code change in the strategy path invalidates the record.
+- Only validated strategies enter the framework. Enabling goes through `scope.enable_strategy`, which needs a current
+  passing per-item record. Tests: `tests/test_validation_gate_enable.py`.
+- Quality rule (owner): the sell-fail MTF setup is the 3-candle break only. A 4-candle sell-fail is above the premium
+  and is not taken. Done (section 14).
+
+Phase 6 (validation): BLOCKED on data. `item_validate strategy 0` on a throwaway root returns:
+  "real M1/M5/M15 data missing for replay: ['GBPUSD']"
+The repo has no `data/` directory. Needed: real GBPUSD M1, M5 and M15 history CSVs in `data/`, plus H1 for the
+higher timeframe if the profile requires it, and the same for any other symbol a strategy is validated on.
+Once the files are in place, run `item_validate strategy N` for each of the five strategies, then `validate`.
+A strategy is enabled only if its record passes with the current fingerprint.
+
+Test state: 1 failed, 2004 passed, 5 skipped. The 1 failure is the fixed-seed replay golden hash, on main already.

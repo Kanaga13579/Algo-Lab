@@ -1,6 +1,6 @@
 {
-  "enabled": true,
-  "reason": "Framework enabled for seq_engulfing (trial 9, GBPUSD only) after the formal validation gate passed. DRY_RUN stays true. Prop rules are in config/prop.json and are separately enabled.",
+  "enabled": false,
+  "reason": "Framework DISABLED (Opal Lab v3). The earlier seq_engulfing pass was for the previous code: the LTF setup, MTF setup, stop and sell-fail changes make it stale, and the validation fingerprint covers config only, not code. Re-validate each strategy with item_validate before enabling it through scope.enable_strategy. DRY_RUN stays true.",
   "timeframe": "M1",
   "cycle_interval_minutes": 1,
   "max_open": 3,
@@ -17,7 +17,7 @@
   "strategies": [
     {
       "type": "seq_engulfing",
-      "enabled": true,
+      "enabled": false,
       "params": {
         "htf": "M5",
         "mtf": "M15",
