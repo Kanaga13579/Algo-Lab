@@ -1,6 +1,6 @@
 # Opal Lab Strategy Guide FINAL v3: implementation plan
 
-Status: IN PROGRESS. Phases 1 and 2 done (tests updated). Phase 3 and 4 not started. Phase 6 not possible in the sandbox (no real history). Nothing merged to `main`. No live setting changed.
+Status: IN PROGRESS. Phases 1, 2 and 3 done (tests updated). Phase 4 not started. Phase 6 not possible in the sandbox (no real history). Nothing merged to `main`. No live setting changed.
 
 ## 1. Goal
 
@@ -71,7 +71,7 @@ After Phase 1: same 7 failures, 2124 passed (+10 new tests). No regressions.
 |---|---|---|
 | 1 | Pure sell-shape detectors (`seq/sell_shapes.py`), tests (`tests/test_sell_shapes.py`). Not wired. | Done |
 | 2 | Wire sell-fail detectors into `newest_setup`, `setup_low`, `mtf_conservative`, `setup_touch_from`, `ltf_patterns`. Remove OCL body conditions (D1). Engulf-fail confirm keeps body rule. | Done (section 9) |
-| 3 | Stop anchors per guide (strategy 2 candle-before-green low; strategies 4 and 5 pattern-to-invalidation low). Thread the anchor through `ladder_feed`, `book`, `broker_stop`, `sizing_stop`. | Not started |
+| 3 | Stop anchors per guide (strategy 2 candle-before-green low; strategies 4 and 5 pattern-to-invalidation low). Thread the anchor through `ladder_feed`, `book`, `broker_stop`, `sizing_stop`. | Done (section 10) |
 | 4 | Renames (D2) with alias map in `strategies.py` and config loading. | Not started |
 | 5 | Rewrite buy-shaped fixtures and expectations to sell shapes. | Done for 8 of 9 tests; 1 skipped as a coverage gap (section 9) |
 | 6 | Replay and validation on real history (data required; not available in the sandbox). Demo run. | Not started |
@@ -136,3 +136,23 @@ Full suite: 6 failed, 1962 passed, 5 skipped. Compared with `main` (7 failed, 21
   live behaviour of an enabled strategy, so it needs an explicit decision.
 - The seeded generator gives no coverage for the sell-fail shapes. A targeted fixture is needed (phase 5 follow-up).
 - The fixed-seed replay golden hash fails on main as well. Its cause is not known.
+
+
+## 10. Phase 3: stop anchors (done)
+
+What changed:
+- `cycle.py`: `mtf_stop_anchor(kind, mtf)` (memoised). `egpattern_body`: low of the candle one before the green
+  candle (end-2). `ocl_top` and `ocl_bottom`: lowest low from C1 (end-2) to the confirm candle. Buy kinds: None.
+  `CycleEvents.stop_anchor` carries it.
+- `ladder_feed.py`: `_stop_level(ev, cycle)` uses the anchor when there is one, else the cycle's HTF low. The book's
+  stop ceiling, the price-above-stop check and `sizing_stop` use it. This also fixes the bottom strategy, which
+  previously had no HTF low and could not be sized (finding 6).
+- The HTF cycle invalidation (`htf_invalid_time`) still uses the HTF swing low. It is not changed.
+- Group exit (`PositionGroup`) takes the anchor as its stop, because the order carries it (`htf_low` field). The
+  persisted key is still named `htf_low`, so for the sell-fail kinds it now holds the anchor. Renaming the key needs a
+  state migration; not done.
+
+Fixture check (sell-shape fixtures): engulf-fail anchor 1.1090; ocl_top and ocl_bottom anchor 1.0990.
+
+Test state after phase 3: 2 failed, 1975 passed, 5 skipped. The 2 failures are on `main` already
+(enabled-config check; fixed-seed replay golden hash).

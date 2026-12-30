@@ -81,6 +81,12 @@ def _exit_rule_configured(tier: str, target_rr: Optional[float], trail_enabled: 
     return bool(trail_enabled)
 
 
+def _stop_level(ev, cycle) -> float:
+    """The stop of a setup: the guide's stop anchor for the sell-fail kinds (phase 3), otherwise the cycle's HTF low.
+    The HTF low still drives the HTF cycle invalidation; only the order stop, sizing and group exit use this."""
+    return float(ev.stop_anchor) if ev.stop_anchor is not None else float(cycle.htf_low)
+
+
 def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame, *, equity: float,
                   spec: LotSpec, allocation_pct: float, aggressive_share: float = 0.60,
                   loss_ceiling: float = 0.005, per_order_cap: float = 0.004, buffer_room: Optional[float] = None,
@@ -105,12 +111,12 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
     plan = T.plan(ev.tree_events, allocation_pct, aggressive_share)
     decisions = {(d.event[0], d.event[1], d.event[-1]): d for d in plan}
     newest = ltf.index[-1]
-    book = LadderBook(equity=float(equity), htf_low=ev.cycles[0].htf_low, loss_ceiling=loss_ceiling,
+    book = LadderBook(equity=float(equity), htf_low=_stop_level(ev, ev.cycles[0]), loss_ceiling=loss_ceiling,
                       per_order_cap=per_order_cap)
     fresh: List[Order] = []
     trigger = False                                       # a touch on the newest closed LTF bar
     for cycle in ev.cycles:
-        book.htf_low = float(cycle.htf_low)
+        book.htf_low = _stop_level(ev, cycle)
         book.new_htf_cycle()
         for name, ocl_id, price, t in cycle.events:
             if name == "invalidated":
@@ -136,7 +142,7 @@ def newest_orders(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataF
                     F.block("no_target_rr" if target_rr is None else "exit_rule_off")
                 continue
             atr = atr_by_time.get(t) if atr_by_time is not None else None
-            stop = sizing_stop(float(price), float(cycle.htf_low), atr, atr_mult, buffer_pct)
+            stop = sizing_stop(float(price), _stop_level(ev, cycle), atr, atr_mult, buffer_pct)
             order, why = book.place(ocl_id, float(price), d.fraction, stop, spec, buffer_room=buffer_room,
                                     tier=tier)
             if order is None:

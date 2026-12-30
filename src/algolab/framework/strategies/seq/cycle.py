@@ -41,6 +41,7 @@ class Cycle:
 class CycleEvents:
     cycles: List[Cycle]
     tree_events: List[Tuple]         # ("htf_ocl", id, time) etc., ready for tree.plan after sorting
+    stop_anchor: Optional[float] = None   # guide stop for the sell-fail kinds; None = use each cycle's HTF low
 
 
 def _ocl_start(end: int, ocl: dict) -> int:
@@ -267,6 +268,42 @@ def _results_for(df: pd.DataFrame) -> dict:
     return res
 
 
+# Guide stop anchors (phase 3). These setups stop at their own pattern low, not at the HTF swing low:
+#   egpattern_body (sell-fail engulf): low of the candle one before the green candle (end-2).
+#   ocl_top / ocl_bottom (sell-fail OCL): lowest low from C1 (end-2) to the confirm candle.
+STOP_ANCHOR_KINDS = {"egpattern_body", "ocl_top", "ocl_bottom"}
+
+
+def _stop_anchor_raw(kind: str, mtf: pd.DataFrame) -> Optional[float]:
+    if kind not in STOP_ANCHOR_KINDS:
+        return None
+    setup = Q.newest_setup(mtf, kind)
+    if setup is None:
+        return None
+    end, _ = setup
+    first = Q.setup_touch_from(mtf, kind, end)
+    if first is None:
+        return None
+    confirm = first - 1
+    ml = mtf["low"].to_numpy(dtype=float)
+    if kind == "egpattern_body":
+        k = end - 2
+        return float(ml[k]) if k >= 0 else None
+    start = end - 2
+    if start < 0:
+        return None
+    return float(min(ml[start: confirm + 1]))
+
+
+def mtf_stop_anchor(kind: str, mtf: pd.DataFrame) -> Optional[float]:
+    """Memoised _stop_anchor_raw, keyed by the MTF bars and the setup kind. None for kinds that keep the HTF low."""
+    res = _results_for(mtf)
+    key = ("anchor", kind)
+    if key not in res:
+        res[key] = _stop_anchor_raw(kind, mtf)
+    return res[key]
+
+
 def mtf_touch(kind: str, mtf: pd.DataFrame):
     """Memoised _mtf_touch_raw, keyed by the MTF bars and the setup kind."""
     res = _results_for(mtf)
@@ -345,4 +382,4 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         return None
     timed = [e for e in tree_events if mtf_inval_time is None or e[-1] < mtf_inval_time]
     timed.sort(key=lambda e: (e[-1], 0 if e[0] in HIGHER_LEVEL_EVENTS else 1))
-    return CycleEvents(cycles=cycles, tree_events=timed)
+    return CycleEvents(cycles=cycles, tree_events=timed, stop_anchor=mtf_stop_anchor(kind, mtf))
