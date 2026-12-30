@@ -42,6 +42,22 @@ log = logging.getLogger("algolab.strategies")
 # module name inside this package -> attribute holding the class (or a list of them)
 _PLUGINS: dict[str, str] = {}
 
+# Opal Lab guide names (phase 4) -> canonical names. The canonical names are still the config "type", the validation
+# fingerprint key and the journal key. Switching the canonical names needs a migration of config, validation reports
+# and journal history, so that is a separate, approved step. Until then both names load the same strategy.
+ALIASES: dict[str, str] = {
+    "seq_buy_engulf": "seq_engulfing",
+    "seq_engulf_fail_to_buy": "seq_engulfing_fail",
+    "seq_buy_ocl": "seq_ocl",
+    "seq_sell_ocl_fail_to_buy_top": "seq_ocl_sell_fail_top",
+    "seq_sell_ocl_fail_to_buy_bottom": "seq_ocl_sell_fail_bottom",
+}
+
+
+def canonical(name: str) -> str:
+    """The canonical strategy name for a config type or a guide alias. Unknown names are returned unchanged."""
+    return ALIASES.get(name, name)
+
 
 def register(module_name: str, attr: str = "STRATEGY") -> None:
     """Announce a plugin module. The class is imported lazily by load()."""
@@ -81,7 +97,8 @@ def _all_classes(module_name: str, attr: str) -> list[type]:
 
 
 def load(name: str) -> type:
-    """Strategy class by its config 'type' (the class's `name`). Imported lazily."""
+    """Strategy class by its config 'type' (the class's `name`) or by a guide alias. Imported lazily."""
+    name = canonical(name)
     for module_name, attr in _PLUGINS.items():
         try:
             classes = _all_classes(module_name, attr)

@@ -1,6 +1,6 @@
 # Opal Lab Strategy Guide FINAL v3: implementation plan
 
-Status: IN PROGRESS. Phases 1, 2 and 3 done (tests updated). Phase 4 not started. Phase 6 not possible in the sandbox (no real history). Nothing merged to `main`. No live setting changed.
+Status: IN PROGRESS. Phases 1 to 4 done (tests updated). Phase 6 not possible in the sandbox (no real history). Nothing merged to `main`. No live setting changed.
 
 ## 1. Goal
 
@@ -72,7 +72,7 @@ After Phase 1: same 7 failures, 2124 passed (+10 new tests). No regressions.
 | 1 | Pure sell-shape detectors (`seq/sell_shapes.py`), tests (`tests/test_sell_shapes.py`). Not wired. | Done |
 | 2 | Wire sell-fail detectors into `newest_setup`, `setup_low`, `mtf_conservative`, `setup_touch_from`, `ltf_patterns`. Remove OCL body conditions (D1). Engulf-fail confirm keeps body rule. | Done (section 9) |
 | 3 | Stop anchors per guide (strategy 2 candle-before-green low; strategies 4 and 5 pattern-to-invalidation low). Thread the anchor through `ladder_feed`, `book`, `broker_stop`, `sizing_stop`. | Done (section 10) |
-| 4 | Renames (D2) with alias map in `strategies.py` and config loading. | Not started |
+| 4 | Renames (D2): guide names as aliases to the canonical names; display names. | Done (section 11). Canonical rename deferred. |
 | 5 | Rewrite buy-shaped fixtures and expectations to sell shapes. | Done for 8 of 9 tests; 1 skipped as a coverage gap (section 9) |
 | 6 | Replay and validation on real history (data required; not available in the sandbox). Demo run. | Not started |
 
@@ -156,3 +156,31 @@ Fixture check (sell-shape fixtures): engulf-fail anchor 1.1090; ocl_top and ocl_
 
 Test state after phase 3: 2 failed, 1975 passed, 5 skipped. The 2 failures are on `main` already
 (enabled-config check; fixed-seed replay golden hash).
+
+
+## 11. Phase 4: renames (done as aliases; canonical rename deferred)
+
+What changed:
+- `registry.py`: `ALIASES` maps the five guide names to the canonical names. `load()` resolves them, and
+  `canonical()` is exposed. Unknown names still fail (KeyError).
+- `seq/strategies.py`: `DISPLAY_NAMES` maps each canonical name to its guide display name. Display only.
+- `tests/test_seq_aliases.py`: aliases load the same class; canonical names unchanged; unknown names fail; every seq
+  strategy has a display name; config uses only canonical names.
+
+Why the canonical names are not renamed yet:
+- Config `type` values, validation fingerprint keys, the journal, the dashboard and about 80 tests use the old names.
+  Renaming them changes stored history and validation identity.
+- Several code paths compare config `type` strings directly (e2e, seq_select, framework_runner, autotune,
+  item_validate). An alias in config would be skipped silently by them. The guard test keeps config canonical.
+
+Migration to do later (separate, approved step): rename the canonical names in config, the validation fingerprint,
+the journal and the dashboard; migrate existing reports and journal rows; then remove the old names.
+
+Proposed names (from the owner's D2 decision), for the record:
+- seq_engulfing -> seq_buy_engulf
+- seq_engulfing_fail -> seq_engulf_fail_to_buy
+- seq_ocl -> seq_buy_ocl
+- seq_ocl_sell_fail_top -> seq_sell_ocl_fail_to_buy_top
+- seq_ocl_sell_fail_bottom -> seq_sell_ocl_fail_to_buy_bottom
+
+Test state after phase 4: 2 failed, 1988 passed, 5 skipped. The 2 failures are on `main` already.

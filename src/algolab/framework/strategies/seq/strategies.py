@@ -183,3 +183,12 @@ class SeqOclSellFailBottom(SeqStrategy):
 
 
 STRATEGY = [SeqEngulfing, SeqEngulfingFail, SeqOcl, SeqOclSellFailTop, SeqOclSellFailBottom]
+
+# Opal Lab guide display names, keyed by canonical name (the config type). Display only; no trading effect.
+DISPLAY_NAMES = {
+    "seq_engulfing": "BUY Engulf",
+    "seq_engulfing_fail": "Engulf-Fail to BUY",
+    "seq_ocl": "BUY OCL",
+    "seq_ocl_sell_fail_top": "Sell-OCL-Fail to BUY, TOP level",
+    "seq_ocl_sell_fail_bottom": "Sell-OCL-Fail to BUY, BOTTOM level",
+}
