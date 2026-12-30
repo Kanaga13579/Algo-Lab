@@ -179,7 +179,7 @@ def _sell_ocl_fail(df: pd.DataFrame, last: int) -> Optional[dict]:
     lv = SS.sell_ocl_levels(df, last)
     if lv is None:
         return None
-    base = {"break": "3-candle", "key_level": lv["conservative_top"], "conservative": lv["conservative_top"],
+    base = {"break": lv["break"], "key_level": lv["conservative_top"], "conservative": lv["conservative_top"],
             "trigger_index": last}
     return {**_with_span(base, last), "top_level": lv["top_level"], "bottom_level": lv["bottom_level"]}
 

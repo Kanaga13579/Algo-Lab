@@ -207,3 +207,26 @@ Effect on live behaviour: `seq_engulfing` (enabled on main) no longer enters on 
 Its results will change, so replay and validation must be repeated before it runs live.
 
 Test state: 2 failed, 1996 passed, 5 skipped. The 2 failures are on main already.
+
+
+## 13. Sell-OCL-fail LTF and MTF: 3-candle and 4-candle breaks (owner decision)
+
+Owner decision: Sell-OCL-Fail top and bottom also use only the 3-candle and 4-candle breaks.
+
+What changed:
+- `sell_shapes.sell_ocl(df, last)` now detects both breaks, mirroring the buy OCL (`patterns.ocl_rrg`):
+  - 3-candle: C1 green, C2 green, C3 red closing below C2 open. Key = C2 open.
+  - 4-candle: C1 green, C2 green, C3 red not closing below C2 open, C4 red closing below C2 open. Key = C3 close.
+  - The 5-candle break is not detected for sell (not an LTF setup).
+- `sell_ocl_levels` returns the break name; `patterns._sell_ocl_fail` uses it.
+- `cycle.setup_low` and `cycle._stop_anchor_raw` read the detected start (C1 = 3 or 4 bars before the trigger).
+  They no longer assume a 3-candle pattern.
+
+Consequences to confirm:
+- The same detector is used for the MTF sell setup. So the MTF sell OCL now also accepts the 4-candle break. The
+  buy OCL already does this at MTF (3 and 4 breaks; 5 only at LTF). Tell me if the MTF should stay 3-candle only.
+- Coverage: the seeded cycle property tests run on the cycles the engine finds. With the LTF rule, fewer cycles exist,
+  so those tests (parametrised by `FOUND`) run fewer cases: 2003 collected on HEAD, 1970 now. The tests pass.
+  A targeted sell-fail cycle fixture would restore coverage.
+
+Test state: 2 failed, 1963 passed, 5 skipped. The 2 failures are on main already.

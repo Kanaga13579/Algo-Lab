@@ -42,17 +42,26 @@ def is_sell_engulf(df: pd.DataFrame, i: int) -> bool:
 
 
 def sell_ocl(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell OCL completed on bar `last` (= C3): C1 green, C2 green, C3 red closing below C2's open.
-    Returns {"start", "pattern_len", "key_level"} or None. key_level = C2 open. No body condition."""
+    """Sell OCL whose trigger candle is bar `last`. Mirror of the buy OCL (patterns.ocl_rrg), with the 5-candle break
+    left out (owner: LTF and sell-fail setups use the 3-candle and 4-candle breaks only):
+      3-candle: C1 green, C2 green, C3 red closing below C2's open (C3 = last). Key = C2 open.
+      4-candle: C1 green, C2 green, C3 red not closing below C2's open, C4 = last red closing below C2's open.
+                Key = C3 close.
+    Returns {"break", "start", "pattern_len", "key_level"} or None. No body condition (guide D1)."""
     if last < 2 or last >= len(df):
         return None
     o, _, _, c = _arrays(df)
-    a = last - 2
-    if not (c[a] > o[a] and c[a + 1] > o[a + 1] and c[a + 2] < o[a + 2]):
-        return None
-    if not c[last] < o[a + 1]:
-        return None
-    return {"start": a, "pattern_len": 3, "key_level": float(o[a + 1])}
+
+    def gg_r(a: int) -> bool:
+        return bool(c[a] > o[a] and c[a + 1] > o[a + 1] and c[a + 2] < o[a + 2])
+
+    a = last - 2                                            # 3-candle: C3 = last
+    if a >= 0 and gg_r(a) and c[last] < o[a + 1]:
+        return {"break": "3-candle", "start": a, "pattern_len": 3, "key_level": float(o[a + 1])}
+    a = last - 3                                            # 4-candle: C4 = last
+    if a >= 0 and gg_r(a) and not (c[a + 2] < o[a + 1]) and c[last] < o[a + 1]:
+        return {"break": "4-candle", "start": a, "pattern_len": 3, "key_level": float(c[a + 2])}
+    return None
 
 
 def sell_ocl_levels(df: pd.DataFrame, last: int) -> Optional[dict]:
@@ -64,6 +73,7 @@ def sell_ocl_levels(df: pd.DataFrame, last: int) -> Optional[dict]:
     a = ocl["start"]
     idx = range(a, a + 3)
     return {
+        "break": ocl["break"],
         "start": a,
         "top_level": float(max(max(o[k], c[k]) for k in idx)),        # highest body top (TOP level)
         "bottom_level": float(min(min(o[k], c[k]) for k in idx)),     # lowest body bottom (BOTTOM level)

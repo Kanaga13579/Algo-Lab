@@ -88,3 +88,30 @@ def test_buy_engulf_is_not_a_sell_engulf():
     rows = [(154.914, 154.97, 154.33, 154.36),            # red
             (154.30, 155.00, 154.25, 154.95)]             # green closes above the red high
     assert not S.is_sell_engulf(frame(rows), 1)
+
+
+def test_sell_ocl_four_candle_break():
+    # C1 green, C2 green (open 1.10), C3 red closing above 1.10 (no break), C4 red closing below 1.10 (break).
+    rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
+            (1.105, 1.108, 1.101, 1.102), (1.101, 1.103, 1.095, 1.098)]
+    df = frame(rows)
+    got = S.sell_ocl(df, 3)
+    assert got["break"] == "4-candle"
+    assert got["start"] == 0
+    assert got["key_level"] == pytest.approx(1.102)           # key = C3 close
+    lv = S.sell_ocl_levels(df, 3)
+    assert lv["conservative_top"] == pytest.approx(1.10)      # C2 open
+
+
+def test_four_candle_needs_c4_below_c2_open():
+    rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
+            (1.105, 1.108, 1.101, 1.102), (1.101, 1.103, 1.095, 1.1005)]   # C4 closes above 1.10
+    assert S.sell_ocl(frame(rows), 3) is None
+
+
+def test_four_candle_is_not_used_when_c3_breaks():
+    # C3 closes below C2's open: that is the 3-candle shape, so the 4-candle is not reported.
+    rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
+            (1.105, 1.106, 1.095, 1.096), (1.094, 1.095, 1.090, 1.091)]
+    got = S.sell_ocl(frame(rows), 3)
+    assert got is None or got["break"] == "3-candle"

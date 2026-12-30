@@ -78,7 +78,11 @@ def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
     if kind in ("egpattern_open", "egpattern_body"):
         return float(min(ml[end - 1], ml[end]))
     if kind in ("ocl_top", "ocl_bottom"):
-        start = end - 2                           # the guide's sell OCL is 3 candles: C1 = end-2
+        from algolab.framework.strategies.seq import sell_shapes as SS
+        ocl = SS.sell_ocl(mtf, end)               # sell OCL: 3-candle (C1 = end-2) or 4-candle (C1 = end-3)
+        if ocl is None:
+            return None
+        start = ocl["start"]
     else:
         ocl = P.ocl_rrg(mtf, end)
         if ocl is None:
@@ -290,10 +294,11 @@ def _stop_anchor_raw(kind: str, mtf: pd.DataFrame) -> Optional[float]:
     if kind == "egpattern_body":
         k = end - 2
         return float(ml[k]) if k >= 0 else None
-    start = end - 2
-    if start < 0:
+    from algolab.framework.strategies.seq import sell_shapes as SS
+    ocl = SS.sell_ocl(mtf, end)
+    if ocl is None:
         return None
-    return float(min(ml[start: confirm + 1]))
+    return float(min(ml[ocl["start"]: confirm + 1]))
 
 
 def mtf_stop_anchor(kind: str, mtf: pd.DataFrame) -> Optional[float]:
