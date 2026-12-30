@@ -46,6 +46,12 @@ C2 = (1.0950, 1.0960, 1.0890, 1.0900)   # red, open 1.0950
 C3_BREAK = (1.0900, 1.0990, 1.0895, 1.0970)   # green, closes above C2 open 1.0950
 
 
+def mirror(row, axis=1.1000):
+    """Price mirror of an (open, high, low, close) row: a buy shape becomes its sell shape."""
+    o, h, l, c = row
+    return (2 * axis - o, 2 * axis - l, 2 * axis - h, 2 * axis - c)
+
+
 def test_ocl_3_candle_break_key_is_c2_open():
     df = frame([C1, C2, C3_BREAK])
     got = P.ocl_rrg(df, 2)
@@ -93,17 +99,21 @@ def test_ocl_5_candle_break_only_on_ltf():
 
 # ---- body rule and confirm rule for the fail patterns ----
 
+SC1, SC2, SC3 = mirror(C1), mirror(C2), mirror(C3_BREAK)     # guide sell OCL: green, green, red below C2 open
+
+
 def test_fail_top_level_is_highest_body_top_of_the_pattern():
-    df = frame([C1, C2, C3_BREAK])
+    df = frame([SC1, SC2, SC3])
     got = P.ocl_fail_top(df, 2)
     assert got is not None
-    assert got["level"] == pytest.approx(max(max(o, c) for o, _, _, c in [C1, C2, C3_BREAK]))
-    assert got["conservative"] == pytest.approx(C2[0])        # open of the candle before the trigger
+    assert got["level"] == pytest.approx(max(max(o, c) for o, _, _, c in [SC1, SC2, SC3]))
+    assert got["conservative"] == pytest.approx(SC2[0])       # open of C2 (guide)
 
 
-def test_fail_pattern_void_when_a_candle_body_is_small():
-    small_c1 = (1.1000, 1.1010, 1.0940, 1.0985)               # body 0.0015 / range 0.0070: not over half
-    assert P.ocl_fail_top(frame([small_c1, C2, C3_BREAK]), 2) is None
+def test_small_body_does_not_void_an_ocl_fail():
+    # Guide D1: no body condition on OCL fails. A C1 with a tiny body is still a sell OCL.
+    small_c1 = mirror((1.1000, 1.1010, 1.0940, 1.0985))
+    assert P.ocl_fail_top(frame([small_c1, SC2, SC3]), 2) is not None
 
 
 def test_confirm_rule_green_confirm_candle_is_the_entry_point():
@@ -168,18 +178,18 @@ def test_ltf_candidates_include_the_engulf_with_open_of_the_red_candle_as_key():
 
 
 def test_pending_fail_candidate_cannot_touch_until_its_confirm_candle():
-    rows = [C1, C2, C3_BREAK]                                      # no confirm candle yet
+    rows = [SC1, SC2, SC3]                                         # no confirm candle yet
     cands = P.ltf_patterns(frame(rows), 2)
-    fail = [c for c in cands if "level" in c]                      # the sell-fail top candidate
+    fail = [c for c in cands if "bottom_level" in c]               # the sell-OCL fail candidate
     assert len(fail) == 1
     assert fail[0]["touch_from"] == len(rows) + 1                  # beyond the data: cannot touch yet
 
 
 def test_fail_bottom_level_is_lowest_body_bottom_from_c1_to_the_breakout():
-    df = frame([C1, C2, C3_BREAK])
+    df = frame([SC1, SC2, SC3])
     got = P.ocl_fail_bottom_level(df, 2)
     assert got is not None
-    assert got["level"] == pytest.approx(min(min(o, c) for o, _, _, c in [C1, C2, C3_BREAK]))
+    assert got["level"] == pytest.approx(min(min(o, c) for o, _, _, c in [SC1, SC2, SC3]))
 
 
 def test_freshness_counts_a_touch_only_on_the_newest_closed_bar():

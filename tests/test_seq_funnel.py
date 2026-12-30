@@ -1,6 +1,7 @@
 """Gate-funnel counters (seq/funnel.py and the counted ladder path). Counting must be exact and must never change an
 order: the counts are checked against what newest_orders really returns, seed by seed."""
 import pandas as pd
+import pytest
 
 from algolab.framework.strategies.ladder.book import LotSpec
 from algolab.framework.strategies.seq import funnel as F
@@ -94,24 +95,27 @@ def test_substage_implications_hold_on_every_seed():
 
 
 def _bottom_fail_frame(confirm):
-    # C1, C2 red and C3 green breaking C2 open (1.085); bodies over 50 %. C4 is the confirm candle.
-    rows = [(1.100, 1.101, 1.079, 1.080), (1.085, 1.086, 1.069, 1.070), (1.069, 1.091, 1.068, 1.090), confirm]
+    # Guide sell OCL: C1 green, C2 green, C3 red closing below C2's open (1.085). C4 is the confirm candle.
+    rows = [(1.070, 1.091, 1.069, 1.090), (1.085, 1.101, 1.084, 1.100), (1.101, 1.102, 1.079, 1.080), confirm]
     return pd.DataFrame(rows, columns=["open", "high", "low", "close"],
                         index=pd.date_range("2026-01-01", periods=4, freq="5min"))
 
 
 def test_sell_fail_bottom_is_an_ltf_candidate_once_confirmed():
     from algolab.framework.strategies.seq import patterns as P
-    # A green confirm closing above the pattern high (1.101): the bottom fail is a candidate, keyed at its level.
-    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.090, 1.106, 1.089, 1.105)), 2) if o.get("level") == 1.069]
+    # A green confirm closing above the pattern high (1.102): the bottom fail is a candidate.
+    # LTF rule (guide): key = C2 open (1.085); conservative = lowest body bottom of the pattern (1.070).
+    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.090, 1.106, 1.089, 1.105)), 2) if "bottom_level" in o]
     assert len(got) == 1
-    assert got[0]["key_level"] == 1.069 and got[0]["touch_from"] == 4     # touchable from the bar after confirm
+    assert got[0]["key_level"] == pytest.approx(1.085)
+    assert got[0]["conservative"] == pytest.approx(1.070)
+    assert got[0]["touch_from"] == 4                                    # touchable from the bar after confirm
 
 
 def test_sell_fail_bottom_voided_by_a_red_confirm_is_not_a_candidate():
     from algolab.framework.strategies.seq import patterns as P
     # A red close above the pattern high voids the fail: no bottom candidate.
-    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.108, 1.110, 1.104, 1.105)), 2) if o.get("level") == 1.069]
+    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.108, 1.110, 1.104, 1.105)), 2) if "bottom_level" in o]
     assert got == []
 
 

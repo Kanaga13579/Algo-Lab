@@ -11,6 +11,17 @@ C2 = (1.0950, 1.0960, 1.0890, 1.0900)
 C3 = (1.0900, 1.0990, 1.0895, 1.0970)
 
 
+def mirror(row, axis=1.1000):
+    """Price mirror of an (open, high, low, close) row: a buy shape becomes its sell shape."""
+    o, h, l, c = row
+    return (2 * axis - o, 2 * axis - l, 2 * axis - h, 2 * axis - c)
+
+
+# Sell-side shapes (Opal Lab guide): mirrors of the buy shapes above.
+SELL_C1, SELL_C2, SELL_C3 = mirror(C1), mirror(C2), mirror(C3)     # green, green, red closing below C2 open
+SELL_ENG_GREEN, SELL_ENG_RED = mirror(RED_A), mirror(GREEN_B)      # green engulfed by a red candle
+
+
 def frame(rows, minutes):
     idx = [T0 + pd.Timedelta(minutes=m) for m in minutes]
     return pd.DataFrame([{"open": o, "high": h, "low": l, "close": c} for o, h, l, c in rows], index=idx)
@@ -21,20 +32,21 @@ def mtf_frame(kind, touch_low_override=None):
     if kind == "egpattern_open":
         rows[3], rows[4], rows[6] = RED_A, GREEN_B, (1.1010, 1.1020, 1.0995, 1.1015)
     elif kind == "egpattern_body":
-        rows[3], rows[4] = RED_A, GREEN_B
-        rows[5] = (1.1070, 1.1100, 1.1065, 1.1095)                 # confirm: green, closes above 1.1080
-        rows[6] = (1.1090, 1.1095, 1.1050, 1.1055)                 # touches 1.1060
+        # Guide sell engulf: green (1.1000->1.1100), then red engulfing it (1.1110->1.0940). Mirror of the buy engulf.
+        rows[3], rows[4] = SELL_ENG_GREEN, SELL_ENG_RED
+        rows[5] = (1.1100, 1.1135, 1.1095, 1.1130)                 # confirm: green, closes above pattern high 1.1120
+        rows[6] = (1.1125, 1.1130, 1.1105, 1.1110)                 # touches 1.1110 (highest body top)
     elif kind == "ocl_key":
         rows[3], rows[4], rows[5] = C1, C2, C3
         rows[6] = (1.0960, 1.0970, 1.0940, 1.0955)                 # touches 1.0950 (C2 open)
     elif kind == "ocl_top":
-        rows[3], rows[4], rows[5] = C1, C2, C3
-        rows[6] = (1.1070, 1.1100, 1.1065, 1.1095)                 # confirm above pattern high 1.1010
-        rows[7] = (1.1020, 1.1030, 1.0995, 1.1010)                 # touches 1.1000 (highest body top)
+        rows[3], rows[4], rows[5] = SELL_C1, SELL_C2, SELL_C3      # guide sell OCL (green, green, red below C2 open)
+        rows[6] = (1.1070, 1.1130, 1.1065, 1.1125)                 # green confirm, closes above pattern high 1.1110
+        rows[7] = (1.1120, 1.1130, 1.1095, 1.1105)                 # touches 1.1100 (highest body top)
     elif kind == "ocl_bottom":
-        rows[3], rows[4], rows[5] = C1, C2, C3
-        rows[6] = (1.1070, 1.1100, 1.1065, 1.1095)
-        rows[7] = (1.0950, 1.0960, 1.0890, 1.0920)                 # touches 1.0900 (lowest body bottom)
+        rows[3], rows[4], rows[5] = SELL_C1, SELL_C2, SELL_C3
+        rows[6] = (1.1070, 1.1130, 1.1065, 1.1125)
+        rows[7] = (1.1020, 1.1030, 1.0995, 1.1010)                 # touches 1.1000 (lowest body bottom)
     if touch_low_override is not None:
         idx, row = touch_low_override
         rows[idx] = row

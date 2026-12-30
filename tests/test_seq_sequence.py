@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from algolab.framework.strategies.seq import sequence as Q
-from seq_fixtures import (C2, FILL_M, KIND_CASES, RED_A, GREEN_B, T0, frame, htf_frame, ltf_frame, mtf_frame)
+from seq_fixtures import (C2, FILL_M, KIND_CASES, RED_A, GREEN_B, SELL_C2, T0, frame, htf_frame, ltf_frame, mtf_frame)
 
 
 @pytest.mark.parametrize("kind,entry", KIND_CASES)
@@ -19,7 +19,7 @@ def test_conservative_level_follows_the_setup_kind():
     eng = Q.evaluate("egpattern_open", mtf_frame("egpattern_open"), htf_frame(), ltf_frame())
     assert eng["conservative"] == pytest.approx(min(1.1000, 1.0900, 1.0890, 1.1060))  # lowest body bottom
     top = Q.evaluate("ocl_top", mtf_frame("ocl_top"), htf_frame(), ltf_frame())
-    assert top["conservative"] == pytest.approx(C2[0])                                 # open before the trigger
+    assert top["conservative"] == pytest.approx(SELL_C2[0])                            # C2 open (guide sell OCL)
     bottom = Q.evaluate("ocl_bottom", mtf_frame("ocl_bottom"), htf_frame(), ltf_frame())
     assert bottom["conservative"] is None                                             # single level
 
