@@ -372,9 +372,9 @@ Test state: 1 failed, 2076 passed, 6 skipped. The failure is the fixed-seed repl
   LTF pool (parent = its drawn budget, share as usual). If there is none, the wick is refused:
   "no_htf_ocl_minus_1_conservative". LTF OCLs of a refused wick are refused as "no_open_htf_ocl".
 - `ladder_feed._count_substages` resets the level counters on "wick_htf", as it does on "htf_ocl".
-- Tests: `tests/test_wick_budget.py` (4 tests). Ladder placement test comment updated.
+- Tests: `tests/test_wick_budget.py` (3 tests after the amendment in section 24). Ladder placement test comment updated.
 
-Test state: 1 failed, 2084 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.
+Test state (wick amendment, later re-run): 1 failed, 2079 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.
 
 
 ## 24. Wick budget amended: reference = first aggressive HTF OCL (owner)
@@ -382,7 +382,7 @@ Test state: 1 failed, 2084 passed, 6 skipped. The failure is the fixed-seed repl
 - Reference (`ladder/tree.plan`): the FIRST aggressive HTF OCL of the MTF cycle ("HTF OCL -1"), not the most recent.
 - Budget: that OCL's drawn budget x (1 - share) (its conservative-level budget). The wick's LTF pool parent is that value.
 - Refused ("no_htf_ocl_minus_1_conservative") when the MTF cycle has no aggressive HTF OCL.
-- Tests: `tests/test_wick_budget.py` (4 tests) updated to this rule.
+- Tests: `tests/test_wick_budget.py` (3 tests) updated to this rule.
 
 
 ## 25. Engulf-Fail chart corrected to the code
