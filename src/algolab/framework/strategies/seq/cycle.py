@@ -26,7 +26,7 @@ from algolab.framework.strategies.seq import sequence as Q
 from algolab.framework.strategies.seq.patterns import _C1_OFFSET, _arrays
 
 NO_SWEEP_KINDS = {"ocl_bottom"}
-HIGHER_LEVEL_EVENTS = ("htf_ocl", "htf_cons_touch", "htf_invalidated", "mtf_cons_touch")
+HIGHER_LEVEL_EVENTS = ("htf_ocl", "wick_htf", "htf_cons_touch", "htf_invalidated", "mtf_cons_touch")
 
 
 @dataclass
@@ -403,6 +403,7 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
             key_time = htf.index[k]
             inval_time = htf_invalid_time(htf, k, low)
             cons_t = None
+            tree_events.append(("wick_htf", str(key_time), key_time))
         else:
             h = htf_stage(htf, start, floor)
             if h is None:

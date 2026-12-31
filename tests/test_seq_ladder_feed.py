@@ -82,8 +82,8 @@ def test_real_touches_are_refused_until_the_wick_budget_is_defined():
                     for o in orders:
                         assert o.ocl_id == ocl and o.price == pytest.approx(price)
                     placed += len(orders)
-    # Open decision: a wick-sweep cycle has no HTF OCL, so the ladder tree has no budget node for it and refuses its
-    # touches (fail closed, reason plan_refused). Until the owner defines that budget, no order is expected here.
+    # A wick-sweep cycle draws from the conservative budget of the previous HTF OCL ("HTF OCL -1"). These seeded
+    # wick touches have no previous conservative HTF OCL in their MTF cycle, so they are refused (fail closed).
     assert placed == 0
 
 

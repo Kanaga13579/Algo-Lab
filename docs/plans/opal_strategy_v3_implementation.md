@@ -363,3 +363,15 @@ Test state: 1 failed, 2080 passed, 6 skipped. The failure is the fixed-seed repl
   C3 and the confirm is included). Chart 5 and the document updated.
 
 Test state: 1 failed, 2076 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.
+
+
+## 23. Wick-sweep budget = conservative budget of HTF OCL -1 (owner)
+
+- The cycle emits ("wick_htf", id, time) for a wick sweep instead of an HTF OCL.
+- `ladder/tree.plan`: the most recent HTF OCL in the MTF cycle that drew at the conservative stage supplies the wick's
+  LTF pool (parent = its drawn budget, share as usual). If there is none, the wick is refused:
+  "no_htf_ocl_minus_1_conservative". LTF OCLs of a refused wick are refused as "no_open_htf_ocl".
+- `ladder_feed._count_substages` resets the level counters on "wick_htf", as it does on "htf_ocl".
+- Tests: `tests/test_wick_budget.py` (4 tests). Ladder placement test comment updated.
+
+Test state: 1 failed, 2084 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.

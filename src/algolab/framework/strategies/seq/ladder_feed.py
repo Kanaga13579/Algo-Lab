@@ -51,7 +51,7 @@ def _count_ocl_ordinals(plan: list, newest) -> None:
     for draws on the newest closed LTF bar. The HTF OCL's own draw is not an LTF OCL, so it is not counted."""
     agg = cons = 0
     for d in plan:
-        if d.event[0] == "htf_ocl":
+        if d.event[0] in ("htf_ocl", "wick_htf"):
             agg = cons = 0
             continue
         if d.event[0] != "ltf_ocl" or d.refused is not None or d.fraction <= 0:
