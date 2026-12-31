@@ -304,3 +304,18 @@ Test state: 1 failed, 2004 passed, 5 skipped. The failure is the fixed-seed repl
   bottom-fail tests check the MTF confirm via fail_touch_from and check that the LTF carries no sell-fail candidate.
 
 Test state: 1 failed, 2000 passed, 5 skipped. The failure is the fixed-seed replay golden hash, on main already.
+
+
+## 18. Owner rules: TOP stop = C1 low; HTF close sweep vs wick sweep
+
+- TOP stop = low of C1, the green candle of the sell OCL (`cycle._stop_anchor_raw`, ocl_top). Replaces the earlier
+  "candle before the confirm" and "candle before C1" readings.
+- HTF sweep type (`cycle.sweep_is_wick`):
+  - Close sweep (the sweep candle closes below the swing low): HTF OCL stage as before (buy OCL 3-/4-candle break).
+  - Wick sweep (the low breaks the swing low, the candle closes above it): no HTF OCL. The LTF cycle starts after the
+    sweep candle. The HTF low for that cycle is the sweep candle's low; HTF invalidation runs from the sweep candle.
+- Open decision: a wick-sweep cycle has no HTF OCL, so `ladder/tree.py` has no budget node for it. Its touches are
+  refused (plan_refused, fail closed). Tests that depended on the old path now state this (ladder feed, tier exit
+  skipped with reason, funnel totals updated: 48 sweeps, 12 no-sweep).
+
+Test state: 1 failed, 2083 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.

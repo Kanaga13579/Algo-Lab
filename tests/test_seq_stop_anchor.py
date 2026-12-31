@@ -11,10 +11,9 @@ def test_engulf_fail_stop_is_the_low_of_the_candle_before_the_green_candle():
     assert C.mtf_stop_anchor("egpattern_body", mtf_frame("egpattern_body")) == pytest.approx(FILL_M[2])
 
 
-def test_top_stop_is_the_low_of_the_candle_before_the_confirm_candle():
-    # Owner table: TOP stop = low of the candle one before the green (confirm) candle. Confirm is fixture row 6,
-    # so the candle before it is row 5 = C3 (low 1.1010).
-    assert C.mtf_stop_anchor("ocl_top", mtf_frame("ocl_top")) == pytest.approx(SELL_C3[2])
+def test_top_stop_is_the_low_of_c1():
+    # Owner: TOP stop = low of C1, the green candle of the sell OCL (fixture C1 low 1.0990).
+    assert C.mtf_stop_anchor("ocl_top", mtf_frame("ocl_top")) == pytest.approx(SELL_C1[2])
 
 
 def test_bottom_stop_is_the_lowest_low_from_c1_to_the_confirm_candle():

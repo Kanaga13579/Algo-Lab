@@ -112,6 +112,16 @@ def _first_sweep_after_raw(htf: pd.DataFrame, touch_time) -> Optional[tuple]:
     return best
 
 
+def sweep_is_wick(htf: pd.DataFrame, sweep: tuple) -> bool:
+    """Owner rule: a sweep by CLOSE means the sweep candle closes below the swing low (then the HTF 3-/4-candle OCL
+    is looked for). A sweep by WICK means the low breaks the swing low but the candle closes above it (then the LTF
+    setup cycle starts directly, with no HTF OCL)."""
+    i, k = sweep
+    level = P.swing_pattern(htf, i)[1]
+    close = float(htf["close"].iloc[k])
+    return not (close < level)
+
+
 def htf_swing_seen(htf: pd.DataFrame, touch_time) -> bool:
     """A swing low formed before the MTF touch (the level a sweep would break), swept or not. Same bar range as
     _first_sweep_after_raw, so a sweep always implies a swing here. Only called while a funnel collects."""
@@ -294,14 +304,14 @@ def _stop_anchor_raw(kind: str, mtf: pd.DataFrame) -> Optional[float]:
     if kind == "egpattern_body":
         k = end - 2
         return float(ml[k]) if k >= 0 else None
-    if kind == "ocl_top":
-        k = confirm - 1                           # owner table: low of the candle one before the green (confirm) candle
-        return float(ml[k]) if k >= 0 else None
     from algolab.framework.strategies.seq import sell_shapes as SS
     ocl = SS.sell_ocl(mtf, end)
     if ocl is None:
         return None
-    return float(min(ml[ocl["start"]: confirm + 1]))
+    if kind == "ocl_top":
+        k = ocl["start"]                          # owner: stop = low of C1 (the green candle of the sell OCL)
+        return float(ml[k])
+    return float(min(ml[ocl["start"]: confirm + 1]))   # ocl_bottom: lowest low from C1 to the confirm candle
 
 
 def mtf_stop_anchor(kind: str, mtf: pd.DataFrame) -> Optional[float]:
@@ -351,6 +361,7 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
     if got is None:
         return None
     touch_time, mtf_inval_time, _ = got
+    wick_sweep = None
     if kind in NO_SWEEP_KINDS:
         start = touch_time
     else:
@@ -360,6 +371,8 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         if sweep is None:
             return None
         start = htf.index[sweep[1]]
+        if sweep_is_wick(htf, sweep):
+            wick_sweep = sweep[1]                 # LTF cycle directly from the sweep candle (no HTF OCL)
     cycles: List[Cycle] = []
     tree_events: List[Tuple] = []
     mtf_cons_t = mtf_cons_touch_time(kind, mtf, touch_time, mtf_inval_time)
@@ -367,15 +380,24 @@ def run(kind: str, mtf: pd.DataFrame, htf: pd.DataFrame, ltf: pd.DataFrame) -> O
         tree_events.append(("mtf_cons_touch", mtf_cons_t))
     floor = None
     while True:
-        h = htf_stage(htf, start, floor)
-        if h is None:
-            break
-        m, ocl, hp = h
-        low = htf_low_of(htf, m, ocl)
-        key_time = htf.index[hp]
-        inval_time = htf_invalid_time(htf, hp, low)
-        tree_events.append(("htf_ocl", str(key_time), key_time))
-        cons_t = htf_cons_touch_time(htf, hp, ocl, inval_time)
+        if wick_sweep is not None:
+            # Wick sweep: HTF low = the sweep candle's low; the LTF cycle starts after the sweep candle.
+            k = wick_sweep
+            wick_sweep = None
+            low = float(htf["low"].iloc[k])
+            key_time = htf.index[k]
+            inval_time = htf_invalid_time(htf, k, low)
+            cons_t = None
+        else:
+            h = htf_stage(htf, start, floor)
+            if h is None:
+                break
+            m, ocl, hp = h
+            low = htf_low_of(htf, m, ocl)
+            key_time = htf.index[hp]
+            inval_time = htf_invalid_time(htf, hp, low)
+            tree_events.append(("htf_ocl", str(key_time), key_time))
+            cons_t = htf_cons_touch_time(htf, hp, ocl, inval_time)
         if cons_t is not None:
             tree_events.append(("htf_cons_touch", cons_t))
         ltf_tree: list = []
