@@ -46,7 +46,7 @@ def mtf_frame(kind, touch_low_override=None):
     elif kind == "ocl_bottom":
         rows[3], rows[4], rows[5] = SELL_C1, SELL_C2, SELL_C3
         rows[6] = (1.1070, 1.1130, 1.1065, 1.1125)
-        rows[7] = (1.1020, 1.1030, 1.0995, 1.1010)                 # touches 1.1000 (lowest body bottom)
+        rows[7] = (1.1040, 1.1050, 1.1010, 1.1020)                 # touches 1.1030 (lowest body bottom, C2..confirm)
     if touch_low_override is not None:
         idx, row = touch_low_override
         rows[idx] = row

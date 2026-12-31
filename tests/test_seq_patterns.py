@@ -187,11 +187,12 @@ def test_pending_fail_candidate_cannot_touch_until_its_confirm_candle():
     assert all("bottom_level" not in c for c in P.ltf_patterns(df, 2))
 
 
-def test_fail_bottom_level_is_lowest_body_bottom_from_c1_to_the_breakout():
+def test_fail_bottom_level_is_lowest_body_bottom_from_c2_to_the_invalidation_candle():
+    # Owner: the BOTTOM level runs from C2 to the invalidation candle. No confirm yet: the range runs to the newest bar.
     df = frame([SC1, SC2, SC3])
     got = P.ocl_fail_bottom_level(df, 2)
     assert got is not None
-    assert got["level"] == pytest.approx(min(min(o, c) for o, _, _, c in [SC1, SC2, SC3]))
+    assert got["level"] == pytest.approx(min(min(o, c) for o, _, _, c in [SC2, SC3]))
 
 
 def test_freshness_counts_a_touch_only_on_the_newest_closed_bar():
@@ -210,3 +211,13 @@ def test_detection_does_no_file_or_network_io(monkeypatch):
     P.ocl_fail_top(df, 2)
     P.swing_pattern(df, 1)
     P.ltf_patterns(df, 3)
+
+
+def test_fail_bottom_level_uses_the_candles_up_to_the_confirm_only():
+    # Owner: the BOTTOM level is the lowest body bottom from C2 to the invalidation (confirm) candle. The candle after
+    # the confirm does not count.
+    confirm = (1.1070, 1.1130, 1.1065, 1.1125)          # green, closes above the pattern high
+    after = (1.1020, 1.1030, 1.0995, 1.1010)            # lower body bottom, but after the confirm
+    df = frame([SC1, SC2, SC3, confirm, after])
+    got = P.ocl_fail_bottom_level(df, 2)
+    assert got["level"] == pytest.approx(min(min(SC2[0], SC2[3]), min(SC3[0], SC3[3]), min(confirm[0], confirm[3])))

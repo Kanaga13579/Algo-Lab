@@ -338,3 +338,15 @@ Stop anchors now exist only for ocl_top (low of C1) and ocl_bottom (lowest low f
 - MTF invalidation (`cycle.setup_low`, ocl_top): low of C1, the green candle of the sell OCL (sell OCL start).
 - Stop anchors now exist only for ocl_bottom (lowest low from C1 to the confirm candle).
 - Tests: `tests/test_seq_stop_anchor.py`. Chart 4 and the document updated.
+
+
+## 21. BOTTOM: one MTF level = lowest body bottom from C2 to the invalidation candle (owner)
+
+- `patterns.ocl_fail_bottom_level`: level = min(min(open, close)) over the candles from C2 to the confirm candle,
+  inclusive. The confirm is found by `fail_touch_from`. With no confirm yet, the range runs to the newest bar; no touch
+  can happen before the confirm.
+- Stop (ocl_bottom) is unchanged: lowest low from C1 to the confirm candle. MTF invalidation unchanged.
+- Tests: `test_fail_bottom_level_is_lowest_body_bottom_from_c2_to_the_invalidation_candle`,
+  `test_fail_bottom_level_uses_the_candles_up_to_the_confirm_only`. Fixture touch moved to clearly cross 1.1030.
+
+Test state: 1 failed, 2080 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.

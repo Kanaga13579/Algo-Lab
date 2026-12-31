@@ -194,12 +194,18 @@ def ocl_fail_top(df: pd.DataFrame, last: int) -> Optional[dict]:
 
 
 def ocl_fail_bottom_level(df: pd.DataFrame, last: int) -> Optional[dict]:
-    """Sell-OCL fail, BOTTOM level: the guide's sell OCL. Single (conservative) level = lowest body bottom of C1..C3.
-    The pattern-to-invalidation range is taken at confirm time by the caller (phase 3)."""
+    """Sell-OCL fail, BOTTOM level (owner): the one MTF level = lowest body bottom from C2 to the invalidation
+    (confirm) candle, inclusive. Before a confirm exists the range runs to the newest bar; no touch can happen then
+    (the touch counts only after the confirm)."""
     ocl = _sell_ocl_fail(df, last)                            # MTF setup: sell OCL, 3-candle break only
     if ocl is None:
         return None
-    return {**ocl, "level": ocl["bottom_level"]}
+    o, _, _, c = _arrays(df)
+    first = fail_touch_from(df, end=last, start=ocl["start"], body_required=False)
+    stop_at = (first - 1) if first is not None else len(df) - 1          # the invalidation (confirm) candle
+    stop_at = min(stop_at, len(df) - 1)
+    level = min(min(o[k], c[k]) for k in range(ocl["start"] + 1, stop_at + 1))
+    return {**ocl, "level": float(level), "bottom_level": float(level)}
 
 
 def is_sell_engulf_bar(df: pd.DataFrame, i: int) -> bool:
