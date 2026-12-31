@@ -383,3 +383,10 @@ Test state: 1 failed, 2084 passed, 6 skipped. The failure is the fixed-seed repl
 - Budget: that OCL's drawn budget x (1 - share) (its conservative-level budget). The wick's LTF pool parent is that value.
 - Refused ("no_htf_ocl_minus_1_conservative") when the MTF cycle has no aggressive HTF OCL.
 - Tests: `tests/test_wick_budget.py` (4 tests) updated to this rule.
+
+
+## 25. Engulf-Fail chart corrected to the code
+
+- MTF invalidation = low of the candle one before the green candle of the sell engulf (end-2). The code returns
+  1.0995 on the chart's candles. The chart line had been drawn at 1.0990 (the green candle's own low). Corrected to
+  1.0995 in chart 2 and in the document. No code change.
