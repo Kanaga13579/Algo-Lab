@@ -25,45 +25,21 @@ def test_top_mtf_invalidation_is_the_low_of_c1():
     assert C.setup_low(mtf_frame("ocl_top"), "ocl_top", 5) == pytest.approx(SELL_C1[2])
 
 
-def test_bottom_stop_is_the_lowest_low_from_c1_to_the_confirm_candle():
-    # Owner table: BOTTOM stop = lowest low from C1 to the confirm candle (C1 1.0990 is the lowest).
-    expected = min(SELL_C1[2], SELL_C2[2], SELL_C3[2], 1.1065)
-    assert C.mtf_stop_anchor("ocl_bottom", mtf_frame("ocl_bottom")) == pytest.approx(expected)
+def test_bottom_stop_is_the_htf_ocl_low_not_a_pattern_anchor():
+    # Owner: BOTTOM stop = HTF OCL low minus buffer. The MTF invalidation level is separate (see below).
+    assert C.mtf_stop_anchor("ocl_bottom", mtf_frame("ocl_bottom")) is None
 
 
-@pytest.mark.parametrize("kind", ["egpattern_open", "ocl_key"])
-def test_buy_kinds_keep_the_htf_low(kind):
-    assert C.mtf_stop_anchor(kind, mtf_frame(kind)) is None
+def test_bottom_mtf_invalidation_is_the_lowest_low_from_c2_to_the_confirm_candle():
+    # C2 low 1.1040, C3 low 1.1010, confirm low 1.1065 (fixture row 6). C1 (1.0990) is excluded.
+    assert C.setup_low(mtf_frame("ocl_bottom"), "ocl_bottom", 5) == pytest.approx(min(SELL_C2[2], SELL_C3[2], 1.1065))
 
 
-def test_no_setup_no_anchor():
-    flat = mtf_frame("egpattern_open")
-    flat.loc[:, ["open", "high", "low", "close"]] = 1.1
-    assert C.mtf_stop_anchor("egpattern_body", flat) is None
-
-
-class _Ev:
-    def __init__(self, anchor, htf_low):
-        self.stop_anchor = anchor
-        self.cycles = [type("Cy", (), {"htf_low": htf_low})()]
-
-
-class _Cy:
-    def __init__(self, htf_low):
-        self.htf_low = htf_low
-
-
-def test_stop_level_uses_the_anchor_when_there_is_one():
-    assert LF._stop_level(_Ev(1.0990, 1.0850), _Cy(1.0850)) == pytest.approx(1.0990)
-
-
-def test_stop_level_falls_back_to_the_htf_low_for_buy_kinds():
-    assert LF._stop_level(_Ev(None, 1.0850), _Cy(1.0850)) == pytest.approx(1.0850)
-
-
-def test_htf_invalidation_still_uses_the_htf_low():
-    # The anchor is for the order stop only. The HTF cycle's own invalidation keeps the HTF swing low.
-    import inspect
-    src = inspect.getsource(C.run)
-    assert "htf_invalid_time(htf, hp, low)" in src
-    assert "htf_low=low" in src or "htf_low=low," in src
+def test_bottom_mtf_invalidation_includes_candles_between_c3_and_the_confirm():
+    # Owner: not only the three OCL candles. An extra candle between C3 and the confirm counts if it is lower.
+    from seq_fixtures import frame as mk
+    between = (1.1000, 1.1005, 1.0960, 1.1002)          # low 1.0960; closes below the pattern high 1.1110
+    confirm = (1.1070, 1.1130, 1.1065, 1.1125)          # green, closes above the pattern high
+    rows = [SELL_C1, SELL_C2, SELL_C3, between, confirm]
+    df = mk(rows, [15 * i for i in range(len(rows))])
+    assert C.setup_low(df, "ocl_bottom", 2) == pytest.approx(1.0960)

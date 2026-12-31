@@ -81,6 +81,16 @@ def setup_low(mtf: pd.DataFrame, kind: str, end: int) -> Optional[float]:
         return float(ml[k]) if k >= 0 else None
     if kind == "egpattern_open":
         return float(min(ml[end - 1], ml[end]))
+    if kind == "ocl_bottom":
+        # Owner: MTF invalidation = lowest low from C2 to the invalidation (confirm) candle, every candle in between.
+        from algolab.framework.strategies.seq import sell_shapes as SS
+        ocl = SS.sell_ocl(mtf, end)
+        if ocl is None:
+            return None
+        first = P.fail_touch_from(mtf, end=end, start=ocl["start"], body_required=False)
+        if first is None:
+            return None
+        return float(min(ml[ocl["start"] + 1: first]))       # first = confirm + 1, so the slice ends on the confirm
     if kind == "ocl_top":
         # Owner: MTF invalidation = low of C1, the green candle of the sell OCL.
         from algolab.framework.strategies.seq import sell_shapes as SS
@@ -297,7 +307,7 @@ def _results_for(df: pd.DataFrame) -> dict:
 # Guide stop anchors (phase 3). These setups stop at their own pattern low, not at the HTF swing low:
 #   egpattern_body (sell-fail engulf): low of the candle one before the green candle (end-2).
 #   ocl_top / ocl_bottom (sell-fail OCL): lowest low from C1 (end-2) to the confirm candle.
-STOP_ANCHOR_KINDS = {"ocl_bottom"}                 # TOP and Engulf-Fail use the HTF low minus buffer (owner)
+STOP_ANCHOR_KINDS: set = set()                     # every fail strategy now stops at the HTF low minus buffer (owner)
 
 
 def _stop_anchor_raw(kind: str, mtf: pd.DataFrame) -> Optional[float]:

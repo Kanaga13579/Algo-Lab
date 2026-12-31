@@ -350,3 +350,16 @@ Stop anchors now exist only for ocl_top (low of C1) and ocl_bottom (lowest low f
   `test_fail_bottom_level_uses_the_candles_up_to_the_confirm_only`. Fixture touch moved to clearly cross 1.1030.
 
 Test state: 1 failed, 2080 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.
+
+
+## 22. BOTTOM: stop = HTF OCL low minus buffer; MTF invalidation = lowest low from C2 to the confirm candle (owner)
+
+- Stop (ocl_bottom): HTF low minus buffer, the default for every fail strategy now. `STOP_ANCHOR_KINDS` is empty, so no
+  fail strategy uses a pattern stop anchor any more.
+- MTF invalidation (`cycle.setup_low`, ocl_bottom): lowest low over every candle from C2 to the confirm candle,
+  inclusive. Candles between C3 and the confirm are included, not only the three OCL candles.
+- The level (`patterns.ocl_fail_bottom_level`) already covers every candle from C2 to the confirm, inclusive.
+- Tests: `tests/test_seq_stop_anchor.py` (no anchor; invalidation = lowest low C2 to confirm; an extra candle between
+  C3 and the confirm is included). Chart 5 and the document updated.
+
+Test state: 1 failed, 2076 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.
