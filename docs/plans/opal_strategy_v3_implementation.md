@@ -319,3 +319,14 @@ Test state: 1 failed, 2000 passed, 5 skipped. The failure is the fixed-seed repl
   skipped with reason, funnel totals updated: 48 sweeps, 12 no-sweep).
 
 Test state: 1 failed, 2083 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.
+
+
+## 19. Engulf-Fail: stop = HTF low minus buffer; MTF invalidation = candle before green (owner)
+
+- Stop (egpattern_body): HTF low minus buffer, the default for every buy strategy. Removed from the stop-anchor kinds.
+- MTF invalidation level (`cycle.setup_low`, egpattern_body): low of the candle one before the green candle of the sell
+  engulf (end-2). Before a fill, a close below it removes the pending pattern; after the touch, it ends the MTF cycle.
+- Tests: `tests/test_seq_stop_anchor.py` (no anchor for egpattern_body; invalidation = candle before green).
+- Chart 2 and the document updated to match.
+
+Stop anchors now exist only for ocl_top (low of C1) and ocl_bottom (lowest low from C1 to the confirm candle).

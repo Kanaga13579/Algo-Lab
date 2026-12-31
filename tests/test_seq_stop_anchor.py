@@ -6,9 +6,14 @@ from algolab.framework.strategies.seq import ladder_feed as LF
 from seq_fixtures import FILL_M, SELL_C1, SELL_C2, SELL_C3, mtf_frame
 
 
-def test_engulf_fail_stop_is_the_low_of_the_candle_before_the_green_candle():
-    # Fixture: green at index 3, sell engulf red at 4. The candle one before the green is index 2 (FILL_M).
-    assert C.mtf_stop_anchor("egpattern_body", mtf_frame("egpattern_body")) == pytest.approx(FILL_M[2])
+def test_engulf_fail_stop_is_the_htf_low_not_a_pattern_anchor():
+    # Owner: Engulf-Fail stop = HTF low minus buffer (the candle before the green is the MTF invalidation level).
+    assert C.mtf_stop_anchor("egpattern_body", mtf_frame("egpattern_body")) is None
+
+
+def test_engulf_fail_mtf_invalidation_is_the_low_of_the_candle_before_green():
+    # Fixture: green at index 3, so the candle one before it is index 2 (FILL_M, low 1.1090).
+    assert C.setup_low(mtf_frame("egpattern_body"), "egpattern_body", 4) == pytest.approx(FILL_M[2])
 
 
 def test_top_stop_is_the_low_of_c1():
