@@ -330,3 +330,11 @@ Test state: 1 failed, 2083 passed, 6 skipped. The failure is the fixed-seed repl
 - Chart 2 and the document updated to match.
 
 Stop anchors now exist only for ocl_top (low of C1) and ocl_bottom (lowest low from C1 to the confirm candle).
+
+
+## 20. TOP: stop = HTF OCL low minus buffer; MTF invalidation = low of C1 (owner)
+
+- Stop (ocl_top): HTF low minus buffer (default). Removed from the stop-anchor kinds.
+- MTF invalidation (`cycle.setup_low`, ocl_top): low of C1, the green candle of the sell OCL (sell OCL start).
+- Stop anchors now exist only for ocl_bottom (lowest low from C1 to the confirm candle).
+- Tests: `tests/test_seq_stop_anchor.py`. Chart 4 and the document updated.

@@ -16,9 +16,13 @@ def test_engulf_fail_mtf_invalidation_is_the_low_of_the_candle_before_green():
     assert C.setup_low(mtf_frame("egpattern_body"), "egpattern_body", 4) == pytest.approx(FILL_M[2])
 
 
-def test_top_stop_is_the_low_of_c1():
-    # Owner: TOP stop = low of C1, the green candle of the sell OCL (fixture C1 low 1.0990).
-    assert C.mtf_stop_anchor("ocl_top", mtf_frame("ocl_top")) == pytest.approx(SELL_C1[2])
+def test_top_stop_is_the_htf_low_not_a_pattern_anchor():
+    # Owner: TOP stop = HTF OCL low minus buffer. The C1 low is the MTF invalidation level, not the stop.
+    assert C.mtf_stop_anchor("ocl_top", mtf_frame("ocl_top")) is None
+
+
+def test_top_mtf_invalidation_is_the_low_of_c1():
+    assert C.setup_low(mtf_frame("ocl_top"), "ocl_top", 5) == pytest.approx(SELL_C1[2])
 
 
 def test_bottom_stop_is_the_lowest_low_from_c1_to_the_confirm_candle():
