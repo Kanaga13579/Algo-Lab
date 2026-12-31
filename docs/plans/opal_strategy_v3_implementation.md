@@ -375,3 +375,11 @@ Test state: 1 failed, 2076 passed, 6 skipped. The failure is the fixed-seed repl
 - Tests: `tests/test_wick_budget.py` (4 tests). Ladder placement test comment updated.
 
 Test state: 1 failed, 2084 passed, 6 skipped. The failure is the fixed-seed replay golden hash, on main already.
+
+
+## 24. Wick budget amended: reference = first aggressive HTF OCL (owner)
+
+- Reference (`ladder/tree.plan`): the FIRST aggressive HTF OCL of the MTF cycle ("HTF OCL -1"), not the most recent.
+- Budget: that OCL's drawn budget x (1 - share) (its conservative-level budget). The wick's LTF pool parent is that value.
+- Refused ("no_htf_ocl_minus_1_conservative") when the MTF cycle has no aggressive HTF OCL.
+- Tests: `tests/test_wick_budget.py` (4 tests) updated to this rule.

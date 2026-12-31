@@ -184,8 +184,9 @@ class SlotGate:
 # Events, in time order (produced by the replay / bot):
 #   ("mtf_cons_touch",)            MTF conservative key level touched
 #   ("htf_ocl", ocl_id)            a new HTF OCL formed (its key touched) inside the MTF cycle
-#   ("wick_htf", ocl_id)           a wick sweep (no HTF OCL): its LTF pool is the conservative budget of the
-#                                  previous HTF OCL ("HTF OCL -1"). Refused when that OCL did not draw conservative.
+#   ("wick_htf", ocl_id)           a wick sweep (no HTF OCL): its LTF pool is the conservative-level budget of the
+#                                  first aggressive HTF OCL of the MTF cycle (parent x (1 - share)). Refused when the
+#                                  MTF cycle has no aggressive HTF OCL.
 #   ("htf_cons_touch",)            the current HTF OCL's conservative key level touched
 #   ("ltf_ocl", ocl_id)            a new LTF OCL formed inside the current HTF OCL
 #   ("ltf_agg_touch", ocl_id)      the LTF OCL's aggressive level touched
@@ -220,8 +221,8 @@ def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
     mtf = SlotGate(parent=t.allocation, aggressive_share=share)
     htf = None                 # SlotGate of the current HTF OCL (its LTF pool; parent = its drawn budget)
     mtf_ctx = None             # (stage, slot, budget) the current HTF OCL drew from the MTF pool
-    last_htf_cons = None       # budget the most recent HTF OCL drew at the conservative stage ("HTF OCL -1")
-    last_htf_mtf_ctx = None    # its MTF context, for the audit chain
+    first_aggr_htf = None      # drawn budget of the first aggressive HTF OCL of this MTF cycle (the wick's reference)
+    first_aggr_ctx = None      # its MTF context, for the audit chain
     ltf = {}                   # open LTF OCLs: id -> {"budget", "stage", "agg", "cons", "open", "ctx"}
     out = []
     for ev in events:
@@ -234,21 +235,21 @@ def plan(events, allocation_pct: float, aggressive_share: float = DEFAULT_AGGRES
             if stage is None:
                 out.append(Decision(ev, "mtf", None, 0.0, "mtf_slots_used_or_not_armed"))
                 htf, mtf_ctx = None, None
-                last_htf_cons, last_htf_mtf_ctx = None, None
                 continue
             htf = SlotGate(parent=budget, aggressive_share=share)
             mtf_ctx = (stage, _slot_no(mtf, stage), budget)
-            last_htf_cons = budget if stage == CONSERVATIVE else None
-            last_htf_mtf_ctx = mtf_ctx
+            if stage == AGGRESSIVE and first_aggr_htf is None:
+                first_aggr_htf, first_aggr_ctx = budget, mtf_ctx
             out.append(Decision(ev, "mtf", stage, budget, None, slot=mtf_ctx[1]))
         elif kind == "wick_htf":
-            # Wick sweep: no HTF OCL. Its LTF pool is the conservative budget of the previous HTF OCL ("-1").
-            if last_htf_cons is None or last_htf_cons <= EPS:
+            # Wick sweep: no HTF OCL. Its LTF pool is the conservative-level budget of the first aggressive HTF OCL
+            # of this MTF cycle: that OCL's drawn budget x (1 - share).
+            if first_aggr_htf is None or first_aggr_htf <= EPS:
                 htf, mtf_ctx = None, None
                 out.append(Decision(ev, "htf", None, 0.0, "no_htf_ocl_minus_1_conservative"))
             else:
-                htf = SlotGate(parent=last_htf_cons, aggressive_share=share)
-                mtf_ctx = last_htf_mtf_ctx
+                htf = SlotGate(parent=first_aggr_htf * (1.0 - share), aggressive_share=share)
+                mtf_ctx = first_aggr_ctx
                 out.append(Decision(ev, "htf", None, 0.0, None))
         elif kind == "htf_cons_touch":
             if htf is None:
