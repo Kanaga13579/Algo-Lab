@@ -390,3 +390,11 @@ Test state: 1 failed, 2084 passed, 6 skipped. The failure is the fixed-seed repl
 - MTF invalidation = low of the candle one before the green candle of the sell engulf (end-2). The code returns
   1.0995 on the chart's candles. The chart line had been drawn at 1.0990 (the green candle's own low). Corrected to
   1.0995 in chart 2 and in the document. No code change.
+
+
+## 26. Tables added to the chart document
+
+- Summary table (strategy, MTF setup and level, HTF stage, LTF key and conservative, MTF invalidation, stop) placed
+  before the strategies.
+- A levels table under each strategy chart (rule and example value). The MTF values were checked against the code on
+  the chart candles (level, conservative, invalidation for buy engulf, 3- and 4-candle buy OCL).
