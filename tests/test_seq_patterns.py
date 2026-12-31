@@ -178,11 +178,13 @@ def test_ltf_candidates_include_the_engulf_with_open_of_the_red_candle_as_key():
 
 
 def test_pending_fail_candidate_cannot_touch_until_its_confirm_candle():
-    rows = [SC1, SC2, SC3]                                         # no confirm candle yet
-    cands = P.ltf_patterns(frame(rows), 2)
-    fail = [c for c in cands if "bottom_level" in c]               # the sell-OCL fail candidate
-    assert len(fail) == 1
-    assert fail[0]["touch_from"] == len(rows) + 1                  # beyond the data: cannot touch yet
+    # The sell-OCL fail is an MTF setup. Before any confirm candle its touch is beyond the data.
+    rows = [SC1, SC2, SC3]
+    df = frame(rows)
+    assert P.ocl_fail_bottom_level(df, 2) is not None
+    assert P.fail_touch_from(df, end=2, start=0, body_required=False) == len(rows) + 1
+    # The LTF never carries the sell-OCL fail (owner: LTF is the buy OCL only).
+    assert all("bottom_level" not in c for c in P.ltf_patterns(df, 2))
 
 
 def test_fail_bottom_level_is_lowest_body_bottom_from_c1_to_the_breakout():

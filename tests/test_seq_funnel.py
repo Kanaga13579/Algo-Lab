@@ -101,22 +101,20 @@ def _bottom_fail_frame(confirm):
                         index=pd.date_range("2026-01-01", periods=4, freq="5min"))
 
 
-def test_sell_fail_bottom_is_an_ltf_candidate_once_confirmed():
+def test_sell_fail_bottom_is_confirmed_at_the_mtf_and_not_an_ltf_candidate():
     from algolab.framework.strategies.seq import patterns as P
-    # A green confirm closing above the pattern high (1.102): the bottom fail is a candidate.
-    # LTF rule (guide): key = C2 open (1.085); conservative = lowest body bottom of the pattern (1.070).
-    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.090, 1.106, 1.089, 1.105)), 2) if "bottom_level" in o]
-    assert len(got) == 1
-    assert got[0]["key_level"] == pytest.approx(1.085)
-    assert got[0]["conservative"] == pytest.approx(1.070)
-    assert got[0]["touch_from"] == 4                                    # touchable from the bar after confirm
+    # A green confirm closing above the pattern high (1.102) confirms the MTF sell-OCL fail; touchable from bar 4.
+    df = _bottom_fail_frame((1.090, 1.106, 1.089, 1.105))
+    assert P.ocl_fail_bottom_level(df, 2) is not None
+    assert P.fail_touch_from(df, end=2, start=0, body_required=False) == 4
+    assert all("bottom_level" not in o for o in P.ltf_patterns(df, 2))
 
 
-def test_sell_fail_bottom_voided_by_a_red_confirm_is_not_a_candidate():
+def test_sell_fail_bottom_voided_by_a_red_confirm_is_not_confirmed():
     from algolab.framework.strategies.seq import patterns as P
-    # A red close above the pattern high voids the fail: no bottom candidate.
-    got = [o for o in P.ltf_patterns(_bottom_fail_frame((1.108, 1.110, 1.104, 1.105)), 2) if "bottom_level" in o]
-    assert got == []
+    # A red close above the pattern high voids the fail.
+    df = _bottom_fail_frame((1.108, 1.110, 1.104, 1.105))
+    assert P.fail_touch_from(df, end=2, start=0, body_required=False) is None
 
 
 def test_ocl_ordinals_follow_the_ladder_tree_numbering():

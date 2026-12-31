@@ -90,45 +90,15 @@ def test_buy_engulf_is_not_a_sell_engulf():
     assert not S.is_sell_engulf(frame(rows), 1)
 
 
-def test_sell_ocl_four_candle_break():
-    # C1 green, C2 green (open 1.10), C3 red closing above 1.10 (no break), C4 red closing below 1.10 (break).
+def test_sell_ocl_has_no_four_candle_break():
+    # The sell 4-candle detector was removed (owner). A 4-candle sell shape is not detected.
     rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
             (1.105, 1.108, 1.101, 1.102), (1.101, 1.103, 1.095, 1.098)]
     df = frame(rows)
-    got = S.sell_ocl(df, 3)
-    assert got["break"] == "4-candle"
-    assert got["start"] == 0
-    assert got["key_level"] == pytest.approx(1.102)           # key = C3 close
-    lv = S.sell_ocl_levels(df, 3)
-    assert lv["conservative_top"] == pytest.approx(1.10)      # C2 open
+    assert S.sell_ocl(df, 3) is None
+    assert P_ocl_fail_top_is_none(df)
 
 
-def test_four_candle_needs_c4_below_c2_open():
-    rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
-            (1.105, 1.108, 1.101, 1.102), (1.101, 1.103, 1.095, 1.1005)]   # C4 closes above 1.10
-    assert S.sell_ocl(frame(rows), 3) is None
-
-
-def test_four_candle_is_not_used_when_c3_breaks():
-    # C3 closes below C2's open: that is the 3-candle shape, so the 4-candle is not reported.
-    rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
-            (1.105, 1.106, 1.095, 1.096), (1.094, 1.095, 1.090, 1.091)]
-    got = S.sell_ocl(frame(rows), 3)
-    assert got is None or got["break"] == "3-candle"
-
-
-def test_mtf_sell_setup_is_three_candle_only():
-    # The 4-candle sell shape is not an MTF setup (owner): ocl_fail_top / ocl_fail_bottom_level reject it.
+def P_ocl_fail_top_is_none(df):
     from algolab.framework.strategies.seq import patterns as P
-    rows = [(1.09, 1.101, 1.089, 1.0995), (1.10, 1.106, 1.099, 1.105),
-            (1.105, 1.108, 1.101, 1.102), (1.101, 1.103, 1.095, 1.098)]
-    df = frame(rows)
-    assert S.sell_ocl(df, 3) is not None                                    # LTF default still sees it
-    assert S.sell_ocl(df, 3, S.SELL_MTF_BREAKS) is None                     # MTF: no 4-candle
-    assert P.ocl_fail_top(df, 3) is None
-    assert P.ocl_fail_bottom_level(df, 3) is None
-
-
-def test_mtf_sell_setup_three_candle_is_still_an_mtf_setup():
-    from algolab.framework.strategies.seq import patterns as P
-    assert P.ocl_fail_top(frame(SELL_OCL), 2) is not None
+    return P.ocl_fail_top(df, 3) is None and P.ocl_fail_bottom_level(df, 3) is None

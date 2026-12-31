@@ -292,3 +292,15 @@ Interpretation to confirm: for TOP, "the green candle" = the green confirm (inva
 the candle before it. The sell OCL has two green candles (C1, C2); if the owner meant one of those, the stop changes.
 
 Test state: 1 failed, 2004 passed, 5 skipped. The failure is the fixed-seed replay golden hash, on main already.
+
+
+## 17. Sell 4-candle detector removed; buy OCL keeps 3 and 4 (owner)
+
+- Sell OCL: 3-candle break only. The 4-candle sell detector is removed (sell_shapes.sell_ocl has no breaks argument).
+- The sell-fail LTF candidate path is removed from patterns.ltf_patterns: the sell-fail is an MTF setup only.
+  LTF setups are the buy OCL 3- and 4-candle breaks for every strategy.
+- Buy OCL (seq_ocl): MTF and LTF use both the 3-candle and 4-candle breaks (unchanged).
+- Tests: the sell 4-candle tests are replaced by one that asserts no 4-candle sell is detected; the pending-fail and
+  bottom-fail tests check the MTF confirm via fail_touch_from and check that the LTF carries no sell-fail candidate.
+
+Test state: 1 failed, 2000 passed, 5 skipped. The failure is the fixed-seed replay golden hash, on main already.

@@ -172,11 +172,11 @@ def all_bodies_over_half(df: pd.DataFrame, start: int, end: int) -> bool:
     return all(_body_over_half(o, h, l, c, k) for k in range(start, end + 1))
 
 
-def _sell_ocl_fail(df: pd.DataFrame, last: int, breaks=("3-candle", "4-candle")) -> Optional[dict]:
+def _sell_ocl_fail(df: pd.DataFrame, last: int) -> Optional[dict]:
     """The guide's sell OCL (C1 green, C2 green, C3 red closing below C2 open) completed on `last`, with its
     start and levels. No body condition (guide D1). Lazy import: sell_shapes imports this module's helpers."""
     from algolab.framework.strategies.seq import sell_shapes as SS
-    lv = SS.sell_ocl_levels(df, last, breaks)
+    lv = SS.sell_ocl_levels(df, last)
     if lv is None:
         return None
     base = {"break": lv["break"], "key_level": lv["conservative_top"], "conservative": lv["conservative_top"],
@@ -187,7 +187,7 @@ def _sell_ocl_fail(df: pd.DataFrame, last: int, breaks=("3-candle", "4-candle"))
 def ocl_fail_top(df: pd.DataFrame, last: int) -> Optional[dict]:
     """Sell-OCL fail, TOP level: the guide's sell OCL. Level = highest body top of C1..C3.
     Conservative = open of C2. Confirmation is checked by fail_touch_from. Returns the OCL dict plus level, or None."""
-    ocl = _sell_ocl_fail(df, last, breaks=("3-candle",))      # MTF setup: 3-candle break only (owner)
+    ocl = _sell_ocl_fail(df, last)                            # MTF setup: sell OCL, 3-candle break only
     if ocl is None:
         return None
     return {**ocl, "level": ocl["top_level"]}
@@ -196,7 +196,7 @@ def ocl_fail_top(df: pd.DataFrame, last: int) -> Optional[dict]:
 def ocl_fail_bottom_level(df: pd.DataFrame, last: int) -> Optional[dict]:
     """Sell-OCL fail, BOTTOM level: the guide's sell OCL. Single (conservative) level = lowest body bottom of C1..C3.
     The pattern-to-invalidation range is taken at confirm time by the caller (phase 3)."""
-    ocl = _sell_ocl_fail(df, last, breaks=("3-candle",))      # MTF setup: 3-candle break only (owner)
+    ocl = _sell_ocl_fail(df, last)                            # MTF setup: sell OCL, 3-candle break only
     if ocl is None:
         return None
     return {**ocl, "level": ocl["bottom_level"]}
@@ -247,13 +247,6 @@ def ltf_patterns(df: pd.DataFrame, last: int) -> list:
     eng = engulf_ltf(df, last)
     if eng is not None:
         out.append({**eng, "touch_from": last + 1})
-    fail = _sell_ocl_fail(df, last)
-    if fail is not None:
-        touch_from = fail_touch_from(df, end=last, start=fail["start"], body_required=False)
-        if touch_from is not None:
-            # LTF rule (guide): aggressive key = C2 open; conservative = lowest body bottom of the pattern.
-            out.append({**fail, "key_level": fail["key_level"], "conservative": fail["bottom_level"],
-                        "touch_from": touch_from})
     return out
 
 
